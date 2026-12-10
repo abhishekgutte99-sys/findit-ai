@@ -5,13 +5,15 @@ export type ItemCategory =
   | "Notes / Whiteboard"
   | "ID / Receipt"
   | "Saved Link"
-  | "Email Attachment";
+  | "Email Attachment"
+  | "WhatsApp Media";
 
 export type SourcePlatform =
   | "Local Storage"
+  | "Device Gallery"
   | "Gmail"
   | "Google Drive"
-  | "Google Photos"
+  | "WhatsApp"
   | "Web Links";
 
 export type ConnectionStatus = "Connected" | "Permission Required" | "Syncing";
@@ -25,10 +27,12 @@ export type NavSection =
 
 export interface IndexedItem {
   id: string;
+  ownerId: string;
   title: string;
   category: ItemCategory;
   extractedText: string;
   visualSummary: string;
+  visualAttributes?: string;
   tags: string[];
   inferredDate: string;
   indexedAt: string;
@@ -37,21 +41,10 @@ export interface IndexedItem {
   filePath: string;
   mimeType: string;
   fileSizeBytes?: number;
+  externalId?: string;
+  externalUrl?: string;
+  thumbnailDataUrl?: string;
   previewImageUrl?: string;
-  url?: string;
-  emailMeta?: {
-    from: string;
-    to: string;
-    subject: string;
-    sentAt: string;
-  };
-  documentMeta?: {
-    pages?: number;
-    author?: string;
-    accentLabel?: string;
-    highlights?: string[];
-  };
-  isSample?: boolean;
 }
 
 export interface DataSourceConnector {
@@ -63,7 +56,7 @@ export interface DataSourceConnector {
   lastSyncedAt: string | null;
   readOnlyScopes: string[];
   selectedFolders?: string[];
-  availableFolders?: string[];
+  availableFolders?: Array<{ id: string; name: string }>;
   accountLabel?: string;
 }
 
@@ -71,7 +64,12 @@ export interface IndexingJob {
   id: string;
   fileName: string;
   sourcePlatform: SourcePlatform;
-  stage: "Reading file" | "Running OCR & vision" | "Extracting semantic context" | "Indexed" | "Error";
+  stage:
+    | "Reading file"
+    | "Running OCR & vision"
+    | "Saving to cloud memory"
+    | "Indexed"
+    | "Error";
   progress: number;
   error?: string;
   indexedItemId?: string;
@@ -100,20 +98,20 @@ export interface SemanticSearchResponse {
   matches: SearchMatch[];
 }
 
-export interface UserSession {
-  id: string;
-  name: string;
+export interface UserProfile {
+  ownerId: string;
+  displayName: string;
   email: string;
-  provider: "google" | "email" | "demo";
+  photoURL?: string;
   avatarInitials: string;
-  signedInAt: string;
   onboardingCompleted: boolean;
+  theme: "dark" | "light";
+  voiceLanguage: string;
+  defaultViewMode: "grid" | "list";
 }
 
 export interface WorkspaceSettings {
   theme: "dark" | "light";
   voiceLanguage: string;
-  autoSummarizeLinks: boolean;
-  includeSampleItems: boolean;
   defaultViewMode: "grid" | "list";
 }

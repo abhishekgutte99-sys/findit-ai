@@ -1,106 +1,48 @@
 import { useState } from "react";
 import {
-  ArrowRight,
-  Check,
+  Camera,
+  Cloud,
+  HardDrive,
+  Loader2,
   Lock,
+  Mail,
+  MessageCircle,
   Moon,
   Search,
   ShieldCheck,
   Sun,
   UserCheck,
-  X,
 } from "lucide-react";
-import type { UserSession } from "../types/findit";
+import { PWAInstallButton } from "./PWAInstallButton";
 
 interface AuthScreenProps {
   theme: "dark" | "light";
+  signingIn: boolean;
+  authError: string | null;
   onToggleTheme: () => void;
-  onAuthenticated: (session: UserSession, isNewUser: boolean) => void;
+  onGoogleSignIn: () => Promise<void>;
 }
 
 export function AuthScreen({
   theme,
+  signingIn,
+  authError,
   onToggleTheme,
-  onAuthenticated,
+  onGoogleSignIn,
 }: AuthScreenProps) {
-  const [authTab, setAuthTab] = useState<"signin" | "signup">("signin");
-  const [fullName, setFullName] = useState("");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [showGoogleModal, setShowGoogleModal] = useState(false);
+  const [localError, setLocalError] = useState<string | null>(null);
 
-  const handleEmailSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    const trimmedEmail = email.trim().toLowerCase();
-    if (!trimmedEmail || !trimmedEmail.includes("@")) {
-      setError("Please enter a valid email address.");
-      return;
+  const handleSignInClick = async () => {
+    setLocalError(null);
+    try {
+      await onGoogleSignIn();
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Sign-in was cancelled or failed.";
+      setLocalError(msg);
     }
-    if (password.length < 6) {
-      setError("Password must be at least 6 characters.");
-      return;
-    }
-    const derivedName =
-      authTab === "signup" && fullName.trim()
-        ? fullName.trim()
-        : trimmedEmail
-            .split("@")[0]
-            .replace(/[._-]+/g, " ")
-            .replace(/\b\w/g, (c) => c.toUpperCase());
-
-    const initials = derivedName
-      .split(" ")
-      .filter(Boolean)
-      .slice(0, 2)
-      .map((p) => p[0].toUpperCase())
-      .join("");
-
-    onAuthenticated(
-      {
-        id: `user-${Date.now()}`,
-        name: derivedName,
-        email: trimmedEmail,
-        provider: "email",
-        avatarInitials: initials || "FI",
-        signedInAt: new Date().toISOString(),
-        onboardingCompleted: authTab === "signin",
-      },
-      authTab === "signup"
-    );
   };
 
-  const handleGoogleAuthorize = () => {
-    setShowGoogleModal(false);
-    onAuthenticated(
-      {
-        id: "user-google-sarah",
-        name: "Sarah Jenkins",
-        email: "sarah.jenkins@gmail.com",
-        provider: "google",
-        avatarInitials: "SJ",
-        signedInAt: new Date().toISOString(),
-        onboardingCompleted: false,
-      },
-      true
-    );
-  };
-
-  const handleInstantDemo = () => {
-    onAuthenticated(
-      {
-        id: "user-demo-workspace",
-        name: "Sarah Jenkins",
-        email: "sarah.jenkins@gmail.com",
-        provider: "demo",
-        avatarInitials: "SJ",
-        signedInAt: new Date().toISOString(),
-        onboardingCompleted: true,
-      },
-      false
-    );
-  };
+  const displayError = localError || authError;
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-[#0B0F17] dark:text-slate-100">
@@ -122,15 +64,22 @@ export function AuthScreen({
         </div>
 
         <nav className="hidden items-center gap-7 text-sm font-medium text-slate-600 dark:text-slate-400 md:flex">
-          <a href="#preview" className="whitespace-nowrap shrink-0 transition-colors hover:text-slate-900 dark:hover:text-white">
-            Multimodal Search
+          <a
+            href="#sources"
+            className="whitespace-nowrap shrink-0 transition-colors hover:text-slate-900 dark:hover:text-white"
+          >
+            Connected Platforms
           </a>
-          <a href="#privacy" className="whitespace-nowrap shrink-0 transition-colors hover:text-slate-900 dark:hover:text-white">
+          <a
+            href="#privacy"
+            className="whitespace-nowrap shrink-0 transition-colors hover:text-slate-900 dark:hover:text-white"
+          >
             Privacy Architecture
           </a>
         </nav>
 
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex items-center gap-2.5 shrink-0">
+          <PWAInstallButton />
           <button
             type="button"
             onClick={onToggleTheme}
@@ -139,81 +88,82 @@ export function AuthScreen({
           >
             {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
           </button>
-          <button
-            type="button"
-            onClick={handleInstantDemo}
-            className="rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-medium text-white whitespace-nowrap shrink-0 transition-colors hover:bg-indigo-500"
-          >
-            Try Instant Demo
-          </button>
         </div>
       </header>
 
       {/* Main 2-column split */}
       <main className="relative z-10 mx-auto grid max-w-7xl grid-cols-1 items-stretch gap-12 px-6 pt-6 pb-16 lg:grid-cols-12 lg:px-10 lg:pt-12">
-        {/* Left column: Value prop + real visual preview */}
+        {/* Left column */}
         <section className="flex flex-col justify-between gap-8 lg:col-span-7">
           <div className="space-y-5">
             <p className="text-sm font-medium text-indigo-600 dark:text-indigo-400">
-              Personal Semantic Memory Platform
+              Personal Multimodal Memory Across Every Device
             </p>
             <h1 className="max-w-2xl font-display text-4xl font-bold tracking-tight text-slate-900 [text-wrap:balance] dark:text-white sm:text-5xl">
-              Search everything you saved by what you actually remember.
+              Ask for “my photo in a red shirt” and find it across every platform.
             </h1>
             <p className="max-w-xl text-base leading-relaxed text-slate-600 dark:text-slate-400">
-              FindIt AI indexes your photos, whiteboards, screenshots, PDFs, emails, and bookmarks with multimodal vision and OCR—so you can ask natural questions instead of digging through forgotten filenames.
+              Connect your real Gmail, Google Drive, Phone Gallery, Local Storage folders, and WhatsApp archives. FindIt AI indexes visual details, outfits, scenes, handwriting, and text into your private cloud vault so anything you saved stays searchable days or months later.
             </p>
           </div>
 
-          {/* Live visual proof showcase using real generated imagery */}
+          {/* Supported Real Platforms */}
           <div
-            id="preview"
+            id="sources"
             className="rounded-xl border border-slate-200 bg-white/90 p-5 backdrop-blur-sm dark:border-slate-800 dark:bg-[#111827]/85"
           >
-            <div className="flex items-center gap-3 border-b border-slate-200/80 pb-3.5 dark:border-slate-800">
-              <Search className="h-4 w-4 shrink-0 text-indigo-500" />
-              <span className="text-sm font-medium text-slate-800 dark:text-slate-200">
-                “Find the photograph of my Python notes from last month”
-              </span>
-              <span className="ml-auto font-mono text-xs font-medium text-cyan-600 tabular-nums dark:text-cyan-400">
-                98% match
-              </span>
-            </div>
-
-            <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div className="overflow-hidden rounded-lg border border-slate-200 dark:border-slate-800">
-                <img
-                  src="/src/assets/images/sample_python_notes_1796907739061.jpg"
-                  alt="Classroom whiteboard with Python deep learning notes"
-                  referrerPolicy="no-referrer"
-                  className="aspect-[16/10] w-full object-cover"
-                />
-                <div className="bg-slate-50 p-3 dark:bg-[#0D1320]">
-                  <p className="truncate font-display text-xs font-semibold text-slate-900 dark:text-slate-100">
-                    Deep Learning Whiteboard — Python Notes
-                  </p>
-                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                    Google Photos · OCR matched <span className="font-mono text-indigo-600 dark:text-indigo-400">def forward_pass</span>
-                  </p>
-                </div>
-              </div>
-
-              <div className="overflow-hidden rounded-lg border border-slate-200 dark:border-slate-800">
-                <img
-                  src="/src/assets/images/sample_college_id_1796907738640.jpg"
-                  alt="University of British Columbia student ID card on desk"
-                  referrerPolicy="no-referrer"
-                  className="aspect-[16/10] w-full object-cover"
-                />
-                <div className="bg-slate-50 p-3 dark:bg-[#0D1320]">
-                  <p className="truncate font-display text-xs font-semibold text-slate-900 dark:text-slate-100">
-                    UBC Student ID Card — Front
-                  </p>
-                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                    Google Photos · Direct answer <span className="font-mono text-cyan-600 dark:text-cyan-400">4920SB16</span>
-                  </p>
-                </div>
-              </div>
+            <p className="font-display text-xs font-semibold text-slate-900 dark:text-slate-100">
+              Connect Your Real Storage Sources After Sign-In
+            </p>
+            <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {[
+                {
+                  icon: Mail,
+                  title: "Gmail & Attachments",
+                  desc: "Live read-only sync for emails, receipts, and photo/PDF attachments.",
+                },
+                {
+                  icon: Cloud,
+                  title: "Google Drive",
+                  desc: "Browse folders and index real Drive photos, PDFs, and Google Docs.",
+                },
+                {
+                  icon: Camera,
+                  title: "Device Gallery",
+                  desc: "Index camera roll photos by outfits, scenes, objects, and text.",
+                },
+                {
+                  icon: MessageCircle,
+                  title: "WhatsApp Media",
+                  desc: "Import WhatsApp chat export .zip files or media folders directly.",
+                },
+                {
+                  icon: HardDrive,
+                  title: "Local Storage",
+                  desc: "Scan local folders on your laptop or phone with File System Access.",
+                },
+                {
+                  icon: Search,
+                  title: "Cloud Memory",
+                  desc: "Indexed metadata & thumbnails persist privately in your account.",
+                },
+              ].map((item) => {
+                const Icon = item.icon;
+                return (
+                  <div
+                    key={item.title}
+                    className="rounded-lg border border-slate-200/80 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-[#0B0F17]/80"
+                  >
+                    <Icon className="h-4 w-4 text-indigo-500" />
+                    <p className="mt-2 font-display text-xs font-semibold text-slate-900 dark:text-slate-100">
+                      {item.title}
+                    </p>
+                    <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+                      {item.desc}
+                    </p>
+                  </div>
+                );
+              })}
             </div>
           </div>
 
@@ -225,271 +175,96 @@ export function AuthScreen({
             <div className="space-y-1">
               <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
                 <ShieldCheck className="h-4 w-4 text-indigo-500" />
-                Zero AI Training
+                Private Per-User Vault
               </div>
               <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-                Your photos, emails, and documents are never used to train external models.
+                Strict owner-only database rules isolate your indexed memory strictly to your verified account.
               </p>
             </div>
             <div className="space-y-1">
               <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
                 <UserCheck className="h-4 w-4 text-cyan-500" />
-                Read-Only Scopes
+                Read-Only Access
               </div>
               <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-                Explicit per-source consent with selective folder controls and zero write access.
+                FindIt AI only requests read-only permissions for Gmail and Google Drive—never edits or deletes.
               </p>
             </div>
             <div className="space-y-1">
               <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
                 <Lock className="h-4 w-4 text-indigo-500" />
-                Revocable Anytime
+                In-Memory Session Tokens
               </div>
               <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-                Disconnect any source or purge your local semantic index in one click.
+                Google access tokens stay strictly in memory and are cleared immediately when you sign out.
               </p>
             </div>
           </div>
         </section>
 
-        {/* Right column: Auth card */}
+        {/* Right column: Official Sign in with Google Card */}
         <section className="flex flex-col justify-center lg:col-span-5">
           <div className="rounded-xl border border-slate-200 bg-white/95 p-7 backdrop-blur-md dark:border-slate-800 dark:bg-[#111827]/90 sm:p-8">
-            <div className="space-y-1.5">
+            <div className="space-y-2">
               <h2 className="font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-                {authTab === "signin" ? "Sign in to FindIt AI" : "Create your memory vault"}
+                Sign in to your private vault
               </h2>
-              <p className="text-sm text-slate-600 dark:text-slate-400">
-                Connect your storage sources and search across every file with natural language.
+              <p className="text-sm leading-relaxed text-slate-600 dark:text-slate-400">
+                Sign in with your Google account to create your personal cloud index and connect Gmail, Google Drive, Gallery, Local Storage, and WhatsApp exports.
               </p>
             </div>
 
-            {/* Instant Demo CTA */}
+            {/* Official Google Sign-In Button styling */}
             <button
               type="button"
-              onClick={handleInstantDemo}
-              className="mt-6 flex w-full items-center justify-between rounded-lg bg-indigo-600 px-4 py-3 text-sm font-semibold text-white transition-colors hover:bg-indigo-500"
+              disabled={signingIn}
+              onClick={() => void handleSignInClick()}
+              className="mt-7 flex w-full items-center justify-center gap-3 rounded-lg border border-slate-300 bg-white px-5 py-3.5 text-sm font-semibold text-slate-900 shadow-xs transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60 dark:border-slate-600 dark:bg-white dark:text-slate-900 dark:hover:bg-slate-100"
             >
-              <span>Try Instant Demo Workspace</span>
-              <ArrowRight className="h-4 w-4 shrink-0" />
-            </button>
-            <p className="mt-2 text-center text-xs text-slate-500 dark:text-slate-400">
-              Pre-loaded with 10 real photos, PDFs, emails, and bookmarks ready to search
-            </p>
-
-            {/* Google OAuth */}
-            <button
-              type="button"
-              onClick={() => setShowGoogleModal(true)}
-              className="mt-5 flex w-full items-center justify-center gap-2.5 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-slate-800 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800"
-            >
-              <svg className="h-4 w-4" viewBox="0 0 24 24" aria-hidden="true">
-                <path
-                  fill="#4285F4"
-                  d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"
-                />
-                <path
-                  fill="#34A853"
-                  d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z"
-                />
-                <path
-                  fill="#FBBC05"
-                  d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z"
-                />
-                <path
-                  fill="#EA4335"
-                  d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z"
-                />
-              </svg>
-              Continue with Google
-            </button>
-
-            <div className="my-6 flex items-center gap-3 text-xs text-slate-400 dark:text-slate-500">
-              <div className="h-px flex-1 bg-slate-200 dark:bg-slate-800" />
-              <span>or continue with email</span>
-              <div className="h-px flex-1 bg-slate-200 dark:bg-slate-800" />
-            </div>
-
-            {/* Sign In / Sign Up segmented toggle */}
-            <div className="grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-900">
-              <button
-                type="button"
-                onClick={() => {
-                  setAuthTab("signin");
-                  setError(null);
-                }}
-                className={`rounded-md py-2 text-xs font-semibold transition-colors ${
-                  authTab === "signin"
-                    ? "bg-white text-slate-900 shadow-sm dark:bg-slate-800 dark:text-white"
-                    : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
-                }`}
-              >
-                Sign In
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setAuthTab("signup");
-                  setError(null);
-                }}
-                className={`rounded-md py-2 text-xs font-semibold transition-colors ${
-                  authTab === "signup"
-                    ? "bg-white text-slate-900 shadow-sm dark:bg-slate-800 dark:text-white"
-                    : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
-                }`}
-              >
-                Sign Up
-              </button>
-            </div>
-
-            <form onSubmit={handleEmailSubmit} className="mt-4 space-y-4">
-              {authTab === "signup" && (
-                <div>
-                  <label
-                    htmlFor="auth-name"
-                    className="block text-xs font-medium text-slate-700 dark:text-slate-300"
-                  >
-                    Full name
-                  </label>
-                  <input
-                    id="auth-name"
-                    type="text"
-                    value={fullName}
-                    onChange={(e) => setFullName(e.target.value)}
-                    placeholder="Alex Rivera"
-                    className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-[#0B0F17] dark:text-white dark:placeholder:text-slate-500"
+              {signingIn ? (
+                <Loader2 className="h-5 w-5 animate-spin text-indigo-600" />
+              ) : (
+                <svg className="h-5 w-5 shrink-0" viewBox="0 0 48 48" aria-hidden="true">
+                  <path
+                    fill="#EA4335"
+                    d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
                   />
-                </div>
+                  <path
+                    fill="#4285F4"
+                    d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
+                  />
+                  <path
+                    fill="#FBBC05"
+                    d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
+                  />
+                  <path
+                    fill="#34A853"
+                    d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
+                  />
+                </svg>
               )}
+              <span>{signingIn ? "Signing in with Google..." : "Sign in with Google"}</span>
+            </button>
 
-              <div>
-                <label
-                  htmlFor="auth-email"
-                  className="block text-xs font-medium text-slate-700 dark:text-slate-300"
-                >
-                  Email address
-                </label>
-                <input
-                  id="auth-email"
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="you@domain.com"
-                  required
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-[#0B0F17] dark:text-white dark:placeholder:text-slate-500"
-                />
+            {displayError && (
+              <div className="mt-4 rounded-lg border border-red-300 bg-red-50 p-3 text-xs leading-relaxed text-red-700 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-300">
+                {displayError}
               </div>
+            )}
 
-              <div>
-                <label
-                  htmlFor="auth-password"
-                  className="block text-xs font-medium text-slate-700 dark:text-slate-300"
-                >
-                  Password
-                </label>
-                <input
-                  id="auth-password"
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Minimum 6 characters"
-                  required
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-[#0B0F17] dark:text-white dark:placeholder:text-slate-500"
-                />
-              </div>
-
-              {error && (
-                <p className="text-xs font-medium text-red-600 dark:text-red-400">
-                  {error}
-                </p>
-              )}
-
-              <button
-                type="submit"
-                className="w-full rounded-lg border border-slate-900 bg-slate-900 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-slate-800 dark:border-slate-700 dark:bg-slate-100 dark:text-slate-950 dark:hover:bg-white"
-              >
-                {authTab === "signin" ? "Sign In" : "Create Account & Choose Sources"}
-              </button>
-            </form>
+            <div className="mt-6 space-y-3 border-t border-slate-200 pt-5 text-xs text-slate-600 dark:border-slate-800 dark:text-slate-400">
+              <p className="font-semibold text-slate-900 dark:text-slate-200">
+                What happens after you sign in:
+              </p>
+              <ol className="space-y-2 leading-relaxed">
+                <li>1. Choose which sources to sync (Gmail, Google Drive, Gallery, Local Folders, or WhatsApp exports).</li>
+                <li>2. Gemini Vision reads your real photos and documents—identifying outfits, people, places, receipts, and text.</li>
+                <li>3. Return anytime from any device and ask naturally to locate the exact file or photo.</li>
+              </ol>
+            </div>
           </div>
         </section>
       </main>
-
-      {/* Google OAuth Consent Modal */}
-      {showGoogleModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="google-consent-title"
-        >
-          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-[#111827]">
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <h3
-                  id="google-consent-title"
-                  className="font-display text-lg font-bold text-slate-900 dark:text-white"
-                >
-                  Sign in with Google
-                </h3>
-                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                  FindIt AI requests basic profile verification first. Storage connectors remain individually controllable inside your Sources Hub.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowGoogleModal(false)}
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="mt-5 rounded-lg border border-slate-200 bg-slate-50 p-3.5 dark:border-slate-800 dark:bg-[#0B0F17]">
-              <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 items-center justify-center rounded-full bg-indigo-600 font-display text-sm font-bold text-white">
-                  SJ
-                </div>
-                <div>
-                  <p className="text-sm font-semibold text-slate-900 dark:text-white">
-                    Sarah Jenkins
-                  </p>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    sarah.jenkins@gmail.com
-                  </p>
-                </div>
-              </div>
-              <ul className="mt-4 space-y-2 border-t border-slate-200 pt-3 text-xs text-slate-600 dark:border-slate-800 dark:text-slate-300">
-                <li className="flex items-center gap-2">
-                  <Check className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
-                  Verify your profile name and email address
-                </li>
-                <li className="flex items-center gap-2">
-                  <Check className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
-                  Configure Gmail, Drive, and Photos scopes individually next
-                </li>
-              </ul>
-            </div>
-
-            <div className="mt-6 flex items-center justify-end gap-3">
-              <button
-                type="button"
-                onClick={() => setShowGoogleModal(false)}
-                className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleGoogleAuthorize}
-                className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500"
-              >
-                Continue as Sarah
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

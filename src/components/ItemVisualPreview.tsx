@@ -4,6 +4,7 @@ import {
   Globe,
   Image as ImageIcon,
   Mail,
+  MessageCircle,
   Paperclip,
 } from "lucide-react";
 import type { IndexedItem } from "../types/findit";
@@ -19,7 +20,8 @@ export function ItemVisualPreview({
 }: ItemVisualPreviewProps) {
   const [imgError, setImgError] = useState(false);
 
-  const hasPhoto = Boolean(item.previewImageUrl) && !imgError;
+  const imageSrc = item.previewImageUrl || item.thumbnailDataUrl;
+  const hasPhoto = Boolean(imageSrc) && !imgError;
 
   if (hasPhoto) {
     return (
@@ -33,7 +35,7 @@ export function ItemVisualPreview({
         }`}
       >
         <img
-          src={item.previewImageUrl}
+          src={imageSrc}
           alt={item.title}
           referrerPolicy="no-referrer"
           onError={() => setImgError(true)}
@@ -46,34 +48,67 @@ export function ItemVisualPreview({
     );
   }
 
-  // Compact thumbnail for list view when there's no raster photo
   if (variant === "list") {
     const Icon =
-      item.category === "Saved Link"
-        ? Globe
-        : item.category === "Email Attachment"
-          ? Mail
-          : item.category === "Document / PDF"
-            ? FileText
-            : ImageIcon;
+      item.sourcePlatform === "WhatsApp"
+        ? MessageCircle
+        : item.category === "Saved Link"
+          ? Globe
+          : item.sourcePlatform === "Gmail" || item.category === "Email Attachment"
+            ? Mail
+            : item.category === "Document / PDF"
+              ? FileText
+              : ImageIcon;
     return (
       <div className="flex h-16 w-24 shrink-0 flex-col items-center justify-center rounded-lg border border-slate-200 bg-slate-100/80 text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
         <Icon className="h-5 w-5 text-indigo-500 dark:text-indigo-400" />
         <span className="mt-1 text-[10px] font-medium text-slate-500 dark:text-slate-400">
-          {item.category === "Document / PDF"
-            ? "PDF"
-            : item.category === "Saved Link"
-              ? "LINK"
-              : item.category === "Email Attachment"
-                ? "EMAIL"
-                : "FILE"}
+          {item.sourcePlatform === "WhatsApp"
+            ? "CHAT"
+            : item.category === "Document / PDF"
+              ? "PDF"
+              : item.category === "Saved Link"
+                ? "LINK"
+                : item.sourcePlatform === "Gmail"
+                  ? "GMAIL"
+                  : "FILE"}
         </span>
       </div>
     );
   }
 
-  // Structured Email Preview
-  if (item.category === "Email Attachment" || item.emailMeta) {
+  // WhatsApp Chat Transcript Preview
+  if (item.sourcePlatform === "WhatsApp") {
+    return (
+      <div
+        className={`flex flex-col justify-between overflow-hidden rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#101924] ${
+          variant === "drawer" ? "min-h-[200px]" : "aspect-[16/10]"
+        }`}
+      >
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+            <span className="flex items-center gap-1.5 font-medium text-emerald-600 dark:text-emerald-400">
+              <MessageCircle className="h-3.5 w-3.5 shrink-0" />
+              WhatsApp Archive
+            </span>
+            <span className="font-mono text-[11px] tabular-nums">{item.inferredDate}</span>
+          </div>
+          <p className="line-clamp-2 font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+            {item.title}
+          </p>
+          <p className="line-clamp-3 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+            {item.visualSummary}
+          </p>
+        </div>
+        <div className="mt-2 border-t border-slate-100 pt-2 font-mono text-[11px] text-slate-500 truncate dark:border-slate-800/80 dark:text-slate-400">
+          {item.fileName}
+        </div>
+      </div>
+    );
+  }
+
+  // Email Preview
+  if (item.sourcePlatform === "Gmail" || item.category === "Email Attachment") {
     return (
       <div
         className={`flex flex-col justify-between overflow-hidden rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#111726] ${
@@ -84,42 +119,32 @@ export function ItemVisualPreview({
           <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
             <span className="flex items-center gap-1.5 font-medium text-indigo-600 dark:text-indigo-400">
               <Mail className="h-3.5 w-3.5 shrink-0" />
-              Gmail Message
+              Gmail
             </span>
             <span className="truncate font-mono text-[11px] tabular-nums">
-              {item.emailMeta?.sentAt || item.inferredDate}
+              {item.inferredDate}
             </span>
           </div>
           <p className="line-clamp-2 font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-            {item.emailMeta?.subject || item.title}
+            {item.title}
           </p>
-          <p className="truncate text-xs text-slate-500 dark:text-slate-400">
-            From: {item.emailMeta?.from || "Inbox Thread"}
+          <p className="line-clamp-2 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+            {item.visualSummary}
           </p>
         </div>
-        <div className="mt-3 space-y-1.5 border-t border-slate-100 pt-2.5 dark:border-slate-800/80">
-          {(item.documentMeta?.highlights || []).slice(0, variant === "drawer" ? 3 : 2).map((line, i) => (
-            <p
-              key={i}
-              className="line-clamp-1 text-xs text-slate-600 dark:text-slate-300"
-            >
-              {line}
-            </p>
-          ))}
-          <div className="flex items-center gap-1.5 pt-1 text-[11px] font-medium text-slate-500 dark:text-slate-400">
-            <Paperclip className="h-3 w-3 text-cyan-600 dark:text-cyan-400" />
-            <span className="truncate font-mono">{item.fileName}</span>
-          </div>
+        <div className="mt-2 flex items-center gap-1.5 border-t border-slate-100 pt-2 text-[11px] font-medium text-slate-500 dark:border-slate-800/80 dark:text-slate-400">
+          <Paperclip className="h-3 w-3 text-cyan-600 dark:text-cyan-400" />
+          <span className="truncate font-mono">{item.fileName}</span>
         </div>
       </div>
     );
   }
 
-  // Structured Saved Link Preview
-  if (item.category === "Saved Link" || item.url) {
+  // Saved Link Preview
+  if (item.category === "Saved Link" || item.externalUrl) {
     let hostname = item.fileName;
     try {
-      if (item.url) hostname = new URL(item.url).hostname.replace(/^www\./, "");
+      if (item.externalUrl) hostname = new URL(item.externalUrl).hostname.replace(/^www\./, "");
     } catch {
       // Keep fallback
     }
@@ -135,67 +160,45 @@ export function ItemVisualPreview({
               <Globe className="h-3.5 w-3.5 shrink-0" />
               <span className="truncate font-mono">{hostname}</span>
             </span>
-            <span className="shrink-0 text-[11px]">
-              {item.documentMeta?.accentLabel || "Saved Link"}
+            <span className="shrink-0 font-mono text-[11px] tabular-nums">
+              {item.inferredDate}
             </span>
           </div>
           <p className="line-clamp-2 font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
             {item.title}
           </p>
-          <p className="line-clamp-2 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+          <p className="line-clamp-3 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
             {item.visualSummary}
           </p>
         </div>
-        {item.documentMeta?.highlights && item.documentMeta.highlights.length > 0 && (
-          <div className="mt-2 border-t border-slate-200/80 pt-2 text-[11px] text-slate-500 dark:border-slate-800 dark:text-slate-400">
-            <span className="line-clamp-1">{item.documentMeta.highlights[0]}</span>
-          </div>
-        )}
       </div>
     );
   }
 
-  // Structured Document / PDF Preview
+  // Document / PDF Preview
   return (
     <div
       className={`flex flex-col justify-between overflow-hidden rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#111827] ${
-        variant === "drawer" ? "min-h-[220px]" : "aspect-[16/10]"
+        variant === "drawer" ? "min-h-[210px]" : "aspect-[16/10]"
       }`}
     >
       <div className="space-y-2">
         <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
           <span className="flex items-center gap-1.5 font-medium text-indigo-600 dark:text-indigo-400">
             <FileText className="h-3.5 w-3.5 shrink-0" />
-            {item.documentMeta?.accentLabel || item.category}
+            {item.category}
           </span>
-          <span className="font-mono text-[11px] tabular-nums">
-            {item.inferredDate}
-          </span>
+          <span className="font-mono text-[11px] tabular-nums">{item.inferredDate}</span>
         </div>
         <p className="line-clamp-2 font-display text-sm font-semibold leading-snug text-slate-900 dark:text-slate-100">
           {item.title}
         </p>
-        {item.documentMeta?.author && (
-          <p className="truncate text-xs text-slate-500 dark:text-slate-400">
-            {item.documentMeta.author}
-          </p>
-        )}
+        <p className="line-clamp-3 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+          {item.visualSummary}
+        </p>
       </div>
-
-      <div className="mt-3 space-y-1.5 border-t border-slate-100 pt-2.5 dark:border-slate-800/80">
-        {(item.documentMeta?.highlights?.length
-          ? item.documentMeta.highlights
-          : [item.visualSummary]
-        )
-          .slice(0, variant === "drawer" ? 3 : 2)
-          .map((bullet, idx) => (
-            <p
-              key={idx}
-              className="line-clamp-1 text-xs text-slate-600 dark:text-slate-300"
-            >
-              {bullet}
-            </p>
-          ))}
+      <div className="mt-2 truncate border-t border-slate-100 pt-2 font-mono text-[11px] text-slate-500 dark:border-slate-800/80 dark:text-slate-400">
+        {item.fileName}
       </div>
     </div>
   );

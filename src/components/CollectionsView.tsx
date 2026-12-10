@@ -1,10 +1,12 @@
 import { useMemo, useState } from "react";
 import {
   BookOpen,
+  Camera,
   CreditCard,
   FileText,
   Globe,
   Mail,
+  MessageCircle,
   Receipt,
 } from "lucide-react";
 import type { IndexedItem } from "../types/findit";
@@ -25,56 +27,94 @@ interface SmartCollectionDef {
 
 const SMART_COLLECTIONS: SmartCollectionDef[] = [
   {
+    id: "photos-outfits",
+    name: "Photos & Outfits",
+    description: "Camera roll pictures, portraits, trips, and visual clothing/scene memories.",
+    icon: Camera,
+    predicate: (item) =>
+      item.category === "Photo" ||
+      item.sourcePlatform === "Device Gallery" ||
+      item.mimeType.startsWith("image/"),
+  },
+  {
+    id: "whatsapp-media",
+    name: "WhatsApp Media & Chats",
+    description: "Photos, documents, and exported chat transcripts imported from WhatsApp.",
+    icon: MessageCircle,
+    predicate: (item) =>
+      item.sourcePlatform === "WhatsApp" || item.category === "WhatsApp Media",
+  },
+  {
+    id: "emails-gmail",
+    name: "Gmail & Attachments",
+    description: "Inbox threads, boarding passes, order confirmations, and email attachments.",
+    icon: Mail,
+    predicate: (item) =>
+      item.sourcePlatform === "Gmail" || item.category === "Email Attachment",
+  },
+  {
     id: "ids-cards",
     name: "IDs & Credentials",
-    description: "Student IDs, Wi-Fi router stickers, passports, and access codes.",
+    description: "Student IDs, Wi-Fi stickers, passports, licenses, and access codes.",
     icon: CreditCard,
     predicate: (item) =>
       item.tags.some((t) =>
-        ["college-id", "student-id", "identification", "wifi", "password", "passport", "card"].includes(t)
+        [
+          "college-id",
+          "student-id",
+          "identification",
+          "wifi",
+          "password",
+          "passport",
+          "card",
+          "id-card",
+        ].includes(t.toLowerCase())
       ) ||
-      (item.category === "ID / Receipt" &&
-        /id|card|passport|license/i.test(item.title)),
+      (item.category === "ID / Receipt" && /id|card|passport|license/i.test(item.title)),
   },
   {
     id: "study-notes",
-    name: "Study Notes",
-    description: "Whiteboard lectures, notebook architecture sketches, and code snippets.",
+    name: "Study Notes & Whiteboards",
+    description: "Handwritten notebooks, whiteboard lectures, screenshots, and code snippets.",
     icon: BookOpen,
     predicate: (item) =>
       item.category === "Notes / Whiteboard" ||
-      item.tags.some((t) => ["lecture-notes", "whiteboard", "notebook", "python"].includes(t)),
+      item.category === "Screenshot" ||
+      item.tags.some((t) =>
+        ["lecture-notes", "whiteboard", "notebook", "notes", "handwritten"].includes(
+          t.toLowerCase()
+        )
+      ),
   },
   {
     id: "pdfs-docs",
-    name: "PDFs & Docs",
-    description: "Research papers, leases, contracts, and downloaded PDFs.",
+    name: "PDFs & Documents",
+    description: "Google Docs, research papers, leases, resumes, and downloaded PDFs.",
     icon: FileText,
-    predicate: (item) => item.category === "Document / PDF",
+    predicate: (item) =>
+      item.category === "Document / PDF" ||
+      item.mimeType === "application/pdf" ||
+      item.sourcePlatform === "Google Drive",
   },
   {
     id: "receipts",
     name: "Receipts & Invoices",
-    description: "Store receipts, travel confirmations, and expense reimbursements.",
+    description: "Store receipts, travel confirmations, bills, and expense records.",
     icon: Receipt,
     predicate: (item) =>
-      item.tags.some((t) => ["receipt", "invoice", "expenses", "reimbursement", "booking"].includes(t)) ||
-      /receipt|invoice|paid|total/i.test(item.title),
+      item.tags.some((t) =>
+        ["receipt", "invoice", "expenses", "reimbursement", "booking", "bill"].includes(
+          t.toLowerCase()
+        )
+      ) || /receipt|invoice|paid|total|ticket|boarding/i.test(item.title),
   },
   {
     id: "links",
     name: "Saved Links",
     description: "GitHub repositories, articles, documentation, and browser bookmarks.",
     icon: Globe,
-    predicate: (item) => item.category === "Saved Link" || item.sourcePlatform === "Web Links",
-  },
-  {
-    id: "emails-travel",
-    name: "Emails & Travel",
-    description: "Gmail threads, flight boarding passes, and hotel confirmations.",
-    icon: Mail,
     predicate: (item) =>
-      item.sourcePlatform === "Gmail" || item.category === "Email Attachment",
+      item.category === "Saved Link" || item.sourcePlatform === "Web Links",
   },
 ];
 
@@ -100,12 +140,12 @@ export function CollectionsView({ items, onSelectItem }: CollectionsViewProps) {
           Smart Collections
         </h1>
         <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-          Automatically grouped by AI using extracted visual context, OCR fields, and semantic tags—no manual folders required.
+          Automatically grouped across your connected platforms using visual traits, OCR text, and semantic tags.
         </p>
       </div>
 
       {/* Collection Selector Grid */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {grouped.map((col) => {
           const Icon = col.icon;
           const isActive = col.id === activeCollection.id;
@@ -161,7 +201,7 @@ export function CollectionsView({ items, onSelectItem }: CollectionsViewProps) {
 
         {activeCollection.items.length === 0 ? (
           <div className="rounded-xl border border-dashed border-slate-300 p-10 text-center text-sm text-slate-500 dark:border-slate-800 dark:text-slate-400">
-            No items currently belong to {activeCollection.name}. Upload files or sync sources to populate this collection automatically.
+            No items currently belong to {activeCollection.name}. Connect your platforms or upload files in Data Sources to populate this collection automatically.
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">

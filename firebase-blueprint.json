@@ -1,0 +1,272 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user profile and workspace preferences stored strictly under the owner's UID.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254
+        },
+        "onboardingCompleted": {
+          "type": "boolean"
+        },
+        "theme": {
+          "type": "string",
+          "enum": ["dark", "light"]
+        },
+        "voiceLanguage": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "defaultViewMode": {
+          "type": "string",
+          "enum": ["grid", "list"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "displayName",
+        "email",
+        "onboardingCompleted",
+        "theme",
+        "voiceLanguage",
+        "defaultViewMode",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "IndexedItem": {
+      "title": "IndexedItem",
+      "description": "AI-indexed personal memory item extracted from Gmail, Google Drive, Device Gallery, Local Storage, WhatsApp, or Web Links.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "Photo",
+            "Screenshot",
+            "Document / PDF",
+            "Notes / Whiteboard",
+            "ID / Receipt",
+            "Saved Link",
+            "Email Attachment",
+            "WhatsApp Media"
+          ]
+        },
+        "extractedText": {
+          "type": "string",
+          "maxLength": 24000
+        },
+        "visualSummary": {
+          "type": "string",
+          "maxLength": 3000
+        },
+        "visualAttributes": {
+          "type": "string",
+          "maxLength": 1500
+        },
+        "tags": {
+          "type": "array"
+        },
+        "inferredDate": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "sourcePlatform": {
+          "type": "string",
+          "enum": [
+            "Local Storage",
+            "Device Gallery",
+            "Gmail",
+            "Google Drive",
+            "WhatsApp",
+            "Web Links"
+          ]
+        },
+        "fileName": {
+          "type": "string",
+          "maxLength": 255
+        },
+        "filePath": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "mimeType": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "fileSizeBytes": {
+          "type": "number"
+        },
+        "externalId": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "externalUrl": {
+          "type": "string",
+          "maxLength": 2048
+        },
+        "thumbnailDataUrl": {
+          "type": "string",
+          "maxLength": 120000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "category",
+        "extractedText",
+        "visualSummary",
+        "tags",
+        "inferredDate",
+        "sourcePlatform",
+        "fileName",
+        "filePath",
+        "mimeType",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SourceConnector": {
+      "title": "SourceConnector",
+      "description": "User-controlled data source connection metadata and selective folder configuration.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "platform": {
+          "type": "string",
+          "enum": [
+            "Local Storage",
+            "Device Gallery",
+            "Gmail",
+            "Google Drive",
+            "WhatsApp",
+            "Web Links"
+          ]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Connected", "Permission Required", "Syncing"]
+        },
+        "accountLabel": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "lastSyncedAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "selectedFolders": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "platform",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ActivityEvent": {
+      "title": "ActivityEvent",
+      "description": "Immutable per-user audit log entry for indexing, semantic searches, syncs, and permission changes.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "type": {
+          "type": "string",
+          "enum": ["index", "search", "permission", "sync", "privacy"]
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "detail": {
+          "type": "string",
+          "maxLength": 800
+        },
+        "sourcePlatform": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "type", "title", "detail", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user workspace profile and settings."
+    },
+    "/users/{userId}/items/{itemId}": {
+      "schema": { "$ref": "#/entities/IndexedItem" },
+      "description": "User's private AI-indexed memory items across all connected platforms."
+    },
+    "/users/{userId}/connectors/{connectorId}": {
+      "schema": { "$ref": "#/entities/SourceConnector" },
+      "description": "User's data source connector statuses and folder preferences."
+    },
+    "/users/{userId}/activity/{eventId}": {
+      "schema": { "$ref": "#/entities/ActivityEvent" },
+      "description": "User's privacy, indexing, and search audit trail."
+    }
+  }
+}

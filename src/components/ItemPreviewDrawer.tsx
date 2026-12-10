@@ -121,9 +121,10 @@ export function ItemPreviewDrawer({
   };
 
   const handleDownload = () => {
-    if (item.previewImageUrl) {
+    const downloadableImage = item.previewImageUrl || item.thumbnailDataUrl;
+    if (downloadableImage) {
       const a = document.createElement("a");
-      a.href = item.previewImageUrl;
+      a.href = downloadableImage;
       a.download = item.fileName || "findit-item.jpg";
       document.body.appendChild(a);
       a.click();
@@ -135,10 +136,11 @@ export function ItemPreviewDrawer({
       `Title: ${item.title}`,
       `Source: ${item.sourcePlatform} (${item.filePath})`,
       `Date: ${item.inferredDate}`,
-      item.url ? `URL: ${item.url}` : "",
+      item.externalUrl ? `URL: ${item.externalUrl}` : "",
       "",
       "--- AI Visual & Semantic Summary ---",
       item.visualSummary,
+      item.visualAttributes ? `\n--- Visual Traits ---\n${item.visualAttributes}` : "",
       "",
       "--- Extracted OCR / Document Text ---",
       item.extractedText,
@@ -252,15 +254,19 @@ export function ItemPreviewDrawer({
               <Download className="h-3.5 w-3.5" />
               Download
             </button>
-            {isSafeHttpUrl(item.url) && (
+            {isSafeHttpUrl(item.externalUrl) && (
               <a
-                href={item.url}
+                href={item.externalUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 whitespace-nowrap hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
               >
                 <ExternalLink className="h-3.5 w-3.5" />
-                Open Link
+                {item.sourcePlatform === "Gmail"
+                  ? "Open in Gmail"
+                  : item.sourcePlatform === "Google Drive"
+                    ? "Open in Drive"
+                    : "Open Link"}
               </a>
             )}
             <button
@@ -297,6 +303,18 @@ export function ItemPreviewDrawer({
               {item.visualSummary}
             </p>
           </div>
+
+          {/* Detected Visual Attributes (Clothing, People, Scene) */}
+          {item.visualAttributes && item.visualAttributes.trim().length > 0 && (
+            <div className="space-y-1.5 rounded-lg border border-slate-200 bg-slate-50/80 p-3.5 dark:border-slate-800 dark:bg-[#0B0F17]">
+              <h3 className="font-display text-xs font-semibold text-slate-900 dark:text-slate-100">
+                Detected Visual Traits (Clothing, People & Scene)
+              </h3>
+              <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                {item.visualAttributes}
+              </p>
+            </div>
+          )}
 
           {/* Extracted OCR / Document Text */}
           <div className="space-y-2">

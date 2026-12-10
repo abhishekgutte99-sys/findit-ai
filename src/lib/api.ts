@@ -10,6 +10,7 @@ export interface IndexFileResponse {
   category: ItemCategory;
   extractedText: string;
   visualSummary: string;
+  visualAttributes: string;
   tags: string[];
   inferredDate: string;
 }
@@ -56,6 +57,7 @@ export async function apiSemanticSearch(
     sourcePlatform: item.sourcePlatform,
     inferredDate: item.inferredDate,
     visualSummary: item.visualSummary,
+    visualAttributes: item.visualAttributes || "",
     extractedText: item.extractedText,
     tags: item.tags,
     filePath: item.filePath,
@@ -90,10 +92,11 @@ export async function apiAskFile(payload: {
         sourcePlatform: payload.item.sourcePlatform,
         inferredDate: payload.item.inferredDate,
         visualSummary: payload.item.visualSummary,
+        visualAttributes: payload.item.visualAttributes || "",
         extractedText: payload.item.extractedText,
         tags: payload.item.tags,
         filePath: payload.item.filePath,
-        url: payload.item.url,
+        url: payload.item.externalUrl,
       },
     }),
   });
@@ -184,7 +187,7 @@ export function formatBytes(bytes?: number): string {
 }
 
 export function formatRelativeTime(iso: string | null): string {
-  if (!iso) return "Never synced";
+  if (!iso) return "Not synced yet";
   const diffMs = Date.now() - new Date(iso).getTime();
   if (diffMs < 60_000) return "Just now";
   if (diffMs < 3_600_000) return `${Math.floor(diffMs / 60_000)}m ago`;

@@ -88,9 +88,9 @@ export function ActivityLogView({ events, onClearEvents }: ActivityLogViewProps)
         <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-emerald-500" />
         <div className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
           <strong className="font-semibold text-slate-900 dark:text-white">
-            Local-first privacy architecture:
+            Private, user-scoped memory architecture:
           </strong>{" "}
-          Your extracted OCR catalog and previews live in your browser’s IndexedDB storage. Server endpoints process files transiently for multimodal indexing and semantic ranking without persisting your personal documents or training models on your data.
+          Your extracted visual traits, OCR catalog, and compact thumbnails are stored exclusively under your authenticated Google account in Cloud Firestore, with full-resolution images cached locally on your device. Read-only OAuth tokens stay strictly in memory during active sessions, and your personal files are never shared or used to train models.
         </div>
       </div>
 

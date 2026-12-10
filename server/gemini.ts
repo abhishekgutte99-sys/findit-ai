@@ -29,6 +29,7 @@ const ALLOWED_CATEGORIES = [
   "ID / Receipt",
   "Saved Link",
   "Email Attachment",
+  "WhatsApp Media",
 ] as const;
 
 export type ItemCategory = (typeof ALLOWED_CATEGORIES)[number];
@@ -48,6 +49,7 @@ export interface IndexedMetadataResult {
   category: ItemCategory;
   extractedText: string;
   visualSummary: string;
+  visualAttributes: string;
   tags: string[];
   inferredDate: string;
 }
@@ -59,6 +61,7 @@ export interface SearchCatalogItem {
   sourcePlatform: string;
   inferredDate: string;
   visualSummary: string;
+  visualAttributes?: string;
   extractedText: string;
   tags: string[];
   filePath?: string;
@@ -90,6 +93,7 @@ export interface AskFileInput {
     sourcePlatform: string;
     inferredDate: string;
     visualSummary: string;
+    visualAttributes?: string;
     extractedText: string;
     tags: string[];
     filePath?: string;
@@ -102,7 +106,7 @@ function getAiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey || apiKey === "MY_GEMINI_API_KEY") {
     throw new Error(
-      "GEMINI_API_KEY is not configured on the server. Add GEMINI_API_KEY in Settings > Secrets."
+      "GEMINI_API_KEY is not configured on the server. Add GEMINI_API_KEY in your environment variables."
     );
   }
   return new GoogleGenAI({
@@ -340,11 +344,12 @@ export async function indexFileWithGemini(
 
   const systemPrompt = [
     "You are FindIt AI's multimodal personal memory indexing engine.",
-    "Analyze the provided file (photo, screenshot, whiteboard, ID card, receipt, PDF document, email thread, or saved web page).",
-    "Extract accurate, complete OCR / text transcription and rich visual/semantic metadata so the user can find this item later using natural language.",
+    "Analyze the provided file (personal photo, selfie, group picture, screenshot, whiteboard, ID card, receipt, PDF document, Gmail thread, WhatsApp chat/media, or saved webpage).",
+    "Extract accurate, complete OCR / text transcription AND rich visual memory attributes so the user can find this item weeks or months later from vague natural-language recall (for example: 'my photo in a red shirt', 'picture with sunglasses at the beach', 'whiteboard Python code', 'flight confirmation from Gmail').",
+    "In visualAttributes, explicitly list observable visual facts whenever an image is present: people count & apparent pose, exact clothing items and colors (e.g., 'red t-shirt', 'black hoodie', 'blue jeans', 'glasses'), dominant colors, indoor/outdoor setting, lighting/time of day, objects, vehicles, food, or UI/app type if screenshot.",
     `Choose category strictly from: ${ALLOWED_CATEGORIES.join(", ")}.`,
-    "Return 5 to 8 concise, contextual lowercase tags.",
-    `For inferredDate, extract any date explicitly shown inside the document/photo/email (YYYY-MM-DD format if possible); otherwise use "${fallbackDate}".`,
+    "Return 6 to 10 concise lowercase contextual tags including colors, clothing, subjects, locations, and topics.",
+    `For inferredDate, extract any date explicitly shown inside the document/photo/email/chat (YYYY-MM-DD format if possible); otherwise use "${fallbackDate}".`,
   ].join(" ");
 
   const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
@@ -363,12 +368,12 @@ export async function indexFileWithGemini(
       },
     });
     parts.push({
-      text: `Analyze this ${mimeType} file named "${input.fileName}" from source "${input.sourcePlatform}". Extract all legible text (OCR), describe every meaningful visual detail (objects, layout, colors, handwriting, charts, people, numbers, codes), and produce structured metadata.`,
+      text: `Analyze this ${mimeType} file named "${input.fileName}" from source "${input.sourcePlatform}". Extract all legible text (OCR), describe people, clothing garments & colors, objects, background/location, lighting, and topics in detail so a user can search for it naturally later.`,
     });
   } else {
     const textBody = (input.textContent || "").slice(0, 24000);
     if (!textBody && !ALLOWED_TEXT_MIMES.has(mimeType)) {
-      throw new Error(`Unsupported file type "${mimeType}". Upload an image, PDF, email (.eml), text, or web link.`);
+      throw new Error(`Unsupported file type "${mimeType}". Upload an image, PDF, email, WhatsApp export, text, or web link.`);
     }
     parts.push({
       text: [
@@ -397,26 +402,31 @@ export async function indexFileWithGemini(
           properties: {
             title: {
               type: Type.STRING,
-              description: "Clear, human-readable inferred title (e.g., 'College Student ID Card - Front').",
+              description: "Clear, human-readable inferred title (e.g., 'Outdoor Portrait in Red Shirt' or 'Flight Confirmation SK305').",
             },
             category: {
               type: Type.STRING,
               description:
-                "One of: Photo, Screenshot, Document / PDF, Notes / Whiteboard, ID / Receipt, Saved Link, Email Attachment",
+                "One of: Photo, Screenshot, Document / PDF, Notes / Whiteboard, ID / Receipt, Saved Link, Email Attachment, WhatsApp Media",
             },
             extractedText: {
               type: Type.STRING,
-              description: "Complete OCR transcription or extracted document text.",
+              description: "Complete OCR transcription or extracted document/email/chat text (empty string if pure photo with no text).",
             },
             visualSummary: {
               type: Type.STRING,
               description:
-                "2-4 sentence semantic summary of visual contents, subjects, key facts, numbers, layout, and context.",
+                "2-4 sentence semantic summary of what is visible or written, key facts, people, clothing, locations, numbers, and context.",
+            },
+            visualAttributes: {
+              type: Type.STRING,
+              description:
+                "Detailed comma-separated observable visual traits: clothing & colors (e.g. red shirt, blue jacket), people/poses, setting/location, objects, colors, lighting.",
             },
             tags: {
               type: Type.ARRAY,
               items: { type: Type.STRING },
-              description: "5 to 8 contextual lowercase tags.",
+              description: "6 to 10 contextual lowercase tags including colors, clothing, scenes, and keywords.",
             },
             inferredDate: {
               type: Type.STRING,
@@ -428,6 +438,7 @@ export async function indexFileWithGemini(
             "category",
             "extractedText",
             "visualSummary",
+            "visualAttributes",
             "tags",
             "inferredDate",
           ],
@@ -441,26 +452,29 @@ export async function indexFileWithGemini(
 
   const validCategory = ALLOWED_CATEGORIES.includes(parsed.category as ItemCategory)
     ? (parsed.category as ItemCategory)
-    : input.url
-      ? "Saved Link"
-      : mimeType === "application/pdf"
-        ? "Document / PDF"
-        : mimeType.startsWith("image/")
-          ? "Photo"
-          : "Document / PDF";
+    : input.sourcePlatform === "WhatsApp"
+      ? "WhatsApp Media"
+      : input.url
+        ? "Saved Link"
+        : mimeType === "application/pdf"
+          ? "Document / PDF"
+          : mimeType.startsWith("image/")
+            ? "Photo"
+            : "Document / PDF";
 
   return {
-    title: (parsed.title || input.fileName).trim().slice(0, 140),
+    title: (parsed.title || input.fileName).trim().slice(0, 155),
     category: validCategory,
-    extractedText: (parsed.extractedText || "").trim(),
-    visualSummary: (parsed.visualSummary || `Indexed file ${input.fileName}`).trim(),
+    extractedText: (parsed.extractedText || "").trim().slice(0, 23500),
+    visualSummary: (parsed.visualSummary || `Indexed file ${input.fileName}`).trim().slice(0, 2900),
+    visualAttributes: (parsed.visualAttributes || "").trim().slice(0, 1450),
     tags: Array.isArray(parsed.tags)
       ? parsed.tags
           .filter((t): t is string => typeof t === "string" && t.trim().length > 0)
-          .map((t) => t.trim().toLowerCase())
-          .slice(0, 8)
+          .map((t) => t.trim().toLowerCase().slice(0, 40))
+          .slice(0, 10)
       : ["indexed", input.sourcePlatform.toLowerCase()],
-    inferredDate: (parsed.inferredDate || fallbackDate).trim(),
+    inferredDate: (parsed.inferredDate || fallbackDate).trim().slice(0, 30),
   };
 }
 
@@ -476,7 +490,7 @@ export async function semanticSearchWithGemini(
 
   const ai = getAiClient();
   const query = input.query.trim().slice(0, 1000);
-  const catalog = input.items.slice(0, 100).map((item) => ({
+  const catalog = input.items.slice(0, 150).map((item) => ({
     id: item.id,
     title: item.title,
     category: item.category,
@@ -484,8 +498,9 @@ export async function semanticSearchWithGemini(
     inferredDate: item.inferredDate,
     tags: item.tags,
     filePath: item.filePath || "",
+    visualAttributes: (item.visualAttributes || "").slice(0, 500),
     visualSummary: (item.visualSummary || "").slice(0, 600),
-    extractedText: (item.extractedText || "").slice(0, 1500),
+    extractedText: (item.extractedText || "").slice(0, 1200),
   }));
 
   const currentDate = new Date().toISOString().slice(0, 10);
@@ -500,12 +515,11 @@ export async function semanticSearchWithGemini(
       }),
       config: {
         systemInstruction: [
-          "You are FindIt AI's semantic retrieval and personal memory reasoning engine.",
-          "Given the user's natural-language query and their indexed personal catalog, rank all genuinely relevant items (relevanceScore from 0 to 100). Exclude irrelevant items (relevanceScore < 45).",
-          "Write a specific, concise explanation for EACH match citing the exact OCR text, visual attribute, source platform, or date that caused it to match (e.g., \"Matches 'Python notes' via whiteboard OCR detecting 'def forward_pass' and ReLU neural network diagram\").",
-          "Include a short matchedSnippet quoting the most relevant phrase from extractedText or visualSummary.",
-          "If the user asks a specific factual question (such as a student ID number, Wi-Fi password, flight gate, total amount, or date) that can be directly answered from one or more items, provide a crisp, direct answer in `directAnswer` and list the supporting item IDs in `citedItemIds`. Otherwise set `directAnswer` to empty string.",
-          "Never fabricate information that is not present in the indexedCatalog.",
+          "You are FindIt AI's cross-platform semantic memory search engine.",
+          "Given the user's natural-language query (such as 'find my photo in a red shirt', 'where is my passport photo', 'flight booking from Gmail', 'WhatsApp photo at the beach') and their indexed catalog across Gmail, Google Drive, Device Gallery, Local Storage, WhatsApp, and Web Links, rank all genuinely relevant items (relevanceScore 0-100). Exclude irrelevant items (relevanceScore < 45).",
+          "Check visualAttributes, visualSummary, extractedText, tags, sourcePlatform, filePath, and inferredDate carefully so visual appearance queries (clothing colors, people, scenes, objects) match accurately even when there is zero OCR text.",
+          "Write a specific explanation for EACH match citing the exact visual attribute, OCR text, source platform, or date that caused it to match (e.g., \"Found in Google Drive — visual analysis detected a person wearing a red shirt outdoors\").",
+          "If the user asks a specific question OR asks where a remembered item is located, provide a helpful, concise direct answer in `directAnswer` (mentioning which platform/folder it was found in) and list the matching item IDs in `citedItemIds`. Never fabricate items not present in indexedCatalog.",
         ].join(" "),
         responseMimeType: "application/json",
         responseSchema: {
@@ -514,7 +528,7 @@ export async function semanticSearchWithGemini(
             directAnswer: {
               type: Type.STRING,
               description:
-                "Direct answer synthesized strictly from matching items if the query asks a specific question; empty string otherwise.",
+                "Direct helpful answer citing where the matching photo/file was found or answering a specific factual question; empty string if no match.",
             },
             citedItemIds: {
               type: Type.ARRAY,
@@ -537,7 +551,7 @@ export async function semanticSearchWithGemini(
                   },
                   matchedSnippet: {
                     type: Type.STRING,
-                    description: "Short quote from extractedText or visualSummary.",
+                    description: "Short quote from visualAttributes, visualSummary, or extractedText.",
                   },
                 },
                 required: ["id", "relevanceScore", "explanation", "matchedSnippet"],
@@ -564,7 +578,7 @@ export async function semanticSearchWithGemini(
     .map((m) => ({
       id: m.id,
       relevanceScore: Math.max(1, Math.min(100, Math.round(m.relevanceScore))),
-      explanation: m.explanation || "Matched via semantic context.",
+      explanation: m.explanation || "Matched via semantic visual and text context.",
       matchedSnippet: m.matchedSnippet || "",
     }));
 
@@ -609,6 +623,7 @@ export async function askAboutFileWithGemini(
     "Visual Summary:",
     input.item.visualSummary || "(None)",
     "",
+    input.item.visualAttributes ? `Visual Attributes:\n${input.item.visualAttributes}\n` : "",
     "Extracted OCR / Document Text:",
     (input.item.extractedText || "(None)").slice(0, 16000),
     "",
@@ -624,7 +639,7 @@ export async function askAboutFileWithGemini(
       contents: prompt,
       config: {
         systemInstruction:
-          "You are FindIt AI answering a follow-up question about a single file in the user's personal index. Answer concisely, accurately, and strictly using the provided file context and OCR text. If a detail is not present in the file, state that clearly.",
+          "You are FindIt AI answering a follow-up question about a single file in the user's personal index. Answer concisely, accurately, and strictly using the provided visual description, attributes, and OCR text. If a detail is not present in the file, state that clearly.",
       },
     })
   );

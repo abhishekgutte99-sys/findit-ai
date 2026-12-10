@@ -6,6 +6,7 @@ interface QuickAddModalProps {
   open: boolean;
   onClose: () => void;
   onIndexFiles: (files: File[], platform: SourcePlatform) => Promise<void>;
+  onImportWhatsAppZip: (zipFile: File) => Promise<void>;
   onIndexUrl: (url: string) => Promise<void>;
 }
 
@@ -13,10 +14,11 @@ export function QuickAddModal({
   open,
   onClose,
   onIndexFiles,
+  onImportWhatsAppZip,
   onIndexUrl,
 }: QuickAddModalProps) {
   const [tab, setTab] = useState<"file" | "link">("file");
-  const [platform, setPlatform] = useState<SourcePlatform>("Local Storage");
+  const [platform, setPlatform] = useState<SourcePlatform>("Device Gallery");
   const [url, setUrl] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -27,7 +29,16 @@ export function QuickAddModal({
   const handleFilesSelected = async (files: File[]) => {
     if (!files.length) return;
     onClose();
-    await onIndexFiles(files, platform);
+
+    const zipFiles = files.filter((f) => f.name.toLowerCase().endsWith(".zip"));
+    const regularFiles = files.filter((f) => !f.name.toLowerCase().endsWith(".zip"));
+
+    for (const z of zipFiles) {
+      await onImportWhatsAppZip(z);
+    }
+    if (regularFiles.length > 0) {
+      await onIndexFiles(regularFiles, platform);
+    }
   };
 
   const handleUrlSubmit = async (e: React.FormEvent) => {
@@ -66,10 +77,10 @@ export function QuickAddModal({
               id="quick-add-title"
               className="font-display text-lg font-bold text-slate-900 dark:text-white"
             >
-              Index Files or Web Link
+              Index Photos, WhatsApp Exports, or Links
             </h2>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              Gemini multimodal vision extracts OCR text, visual context, dates, and semantic tags automatically.
+              AI analyzes clothing colors, scenes, people, OCR text, and dates into your private searchable memory.
             </p>
           </div>
           <button
@@ -91,7 +102,7 @@ export function QuickAddModal({
                 : "text-slate-600 dark:text-slate-400"
             }`}
           >
-            Upload Photos / PDFs
+            Upload Photos / PDFs / .ZIP
           </button>
           <button
             type="button"
@@ -113,7 +124,7 @@ export function QuickAddModal({
                 htmlFor="quick-add-source"
                 className="block text-xs font-medium text-slate-700 dark:text-slate-300"
               >
-                Assign to Source Platform
+                Source Platform
               </label>
               <select
                 id="quick-add-source"
@@ -121,8 +132,9 @@ export function QuickAddModal({
                 onChange={(e) => setPlatform(e.target.value as SourcePlatform)}
                 className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-[#0B0F17] dark:text-white"
               >
-                <option value="Local Storage">Local Storage</option>
-                <option value="Google Photos">Google Photos</option>
+                <option value="Device Gallery">Device Gallery (Camera Roll)</option>
+                <option value="WhatsApp">WhatsApp Media & Chat (.zip)</option>
+                <option value="Local Storage">Local Computer / Device Storage</option>
                 <option value="Google Drive">Google Drive</option>
                 <option value="Gmail">Gmail & Attachments</option>
               </select>
@@ -132,7 +144,7 @@ export function QuickAddModal({
               ref={fileRef}
               type="file"
               multiple
-              accept="image/*,.pdf,.txt,.md,.eml,.csv,.json"
+              accept="image/*,.pdf,.zip,.txt,.md,.eml,.csv,.json"
               className="hidden"
               onChange={(e) => {
                 const files = Array.from(e.target.files || []);
@@ -156,7 +168,7 @@ export function QuickAddModal({
                 Click to select files or drag and drop
               </p>
               <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                Supports JPG, PNG, WebP, PDF, EML, Markdown, and Text files up to 10MB
+                Supports JPG, PNG, WebP, PDF, WhatsApp .zip exports, EML, Markdown, and Text files
               </p>
             </div>
           </div>

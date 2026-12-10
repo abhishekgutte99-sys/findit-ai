@@ -4,44 +4,46 @@ import {
   Download,
   LogOut,
   Moon,
-  RotateCcw,
+  Smartphone,
   Sun,
   Trash2,
 } from "lucide-react";
 import type {
   IndexedItem,
-  UserSession,
+  UserProfile,
   WorkspaceSettings,
 } from "../types/findit";
+import { PWAInstallButton } from "./PWAInstallButton";
 
 interface SettingsViewProps {
-  session: UserSession;
+  profile: UserProfile;
   settings: WorkspaceSettings;
   items: IndexedItem[];
   onUpdateSettings: (next: Partial<WorkspaceSettings>) => void;
-  onResetDemo: () => Promise<void>;
   onPurgeIndex: () => Promise<void>;
-  onSignOut: () => void;
+  onSignOut: () => Promise<void>;
 }
 
 export function SettingsView({
-  session,
+  profile,
   settings,
   items,
   onUpdateSettings,
-  onResetDemo,
   onPurgeIndex,
   onSignOut,
 }: SettingsViewProps) {
   const [confirmPurge, setConfirmPurge] = useState(false);
+  const [purging, setPurging] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   const handleExportIndex = () => {
     const exportPayload = {
       exportedAt: new Date().toISOString(),
-      workspaceOwner: session.email,
+      workspaceOwner: profile.email,
       itemCount: items.length,
-      items: items.map(({ previewImageUrl: _img, ...rest }) => rest),
+      items: items.map(
+        ({ previewImageUrl: _img, thumbnailDataUrl: _thumb, ...rest }) => rest
+      ),
     };
     const blob = new Blob([JSON.stringify(exportPayload, null, 2)], {
       type: "application/json",
@@ -54,18 +56,18 @@ export function SettingsView({
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-    setStatusMessage("Exported semantic index metadata backup.");
-  };
-
-  const handleReset = async () => {
-    await onResetDemo();
-    setStatusMessage("Restored the 10 pre-populated sample items and default connectors.");
+    setStatusMessage("Exported your semantic memory index metadata backup.");
   };
 
   const handlePurge = async () => {
-    await onPurgeIndex();
-    setConfirmPurge(false);
-    setStatusMessage("All indexed items have been removed from local browser storage.");
+    setPurging(true);
+    try {
+      await onPurgeIndex();
+      setConfirmPurge(false);
+      setStatusMessage("All indexed items have been removed from your private cloud index.");
+    } finally {
+      setPurging(false);
+    }
   };
 
   return (
@@ -75,7 +77,7 @@ export function SettingsView({
           Workspace Settings
         </h1>
         <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-          Customize appearance, voice input language, local IndexedDB storage, and account session preferences.
+          Manage your Google account session, app installation, appearance, voice language, and private cloud index.
         </p>
       </div>
 
@@ -90,27 +92,31 @@ export function SettingsView({
       <section className="rounded-xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#111827]">
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
           <div className="flex items-center gap-3.5">
-            <div className="flex h-11 w-11 items-center justify-center rounded-full bg-indigo-600 font-display text-sm font-bold text-white">
-              {session.avatarInitials}
-            </div>
+            {profile.photoURL ? (
+              <img
+                src={profile.photoURL}
+                alt={profile.displayName}
+                referrerPolicy="no-referrer"
+                className="h-11 w-11 rounded-full object-cover"
+              />
+            ) : (
+              <div className="flex h-11 w-11 items-center justify-center rounded-full bg-indigo-600 font-display text-sm font-bold text-white">
+                {profile.avatarInitials}
+              </div>
+            )}
             <div>
               <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
-                {session.name}
+                {profile.displayName}
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                {session.email} · Signed in via{" "}
-                {session.provider === "google"
-                  ? "Google OAuth"
-                  : session.provider === "demo"
-                    ? "Instant Demo Workspace"
-                    : "Email"}
+                {profile.email} · Verified Google Account
               </p>
             </div>
           </div>
 
           <button
             type="button"
-            onClick={onSignOut}
+            onClick={() => void onSignOut()}
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3.5 py-2 text-xs font-medium text-slate-700 whitespace-nowrap hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
           >
             <LogOut className="h-3.5 w-3.5" />
@@ -119,8 +125,23 @@ export function SettingsView({
         </div>
       </section>
 
-      {/* Appearance & Search Preferences */}
+      {/* Installable App & Preferences */}
       <section className="divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white dark:divide-slate-800 dark:border-slate-800 dark:bg-[#111827]">
+        <div className="flex flex-col justify-between gap-4 p-6 sm:flex-row sm:items-center">
+          <div className="flex items-start gap-3">
+            <Smartphone className="mt-0.5 h-4 w-4 shrink-0 text-indigo-500" />
+            <div>
+              <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
+                Install FindIt AI App
+              </h3>
+              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                Install as a standalone desktop or mobile app with offline cached previews.
+              </p>
+            </div>
+          </div>
+          <PWAInstallButton />
+        </div>
+
         <div className="flex flex-col justify-between gap-4 p-6 sm:flex-row sm:items-center">
           <div>
             <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
@@ -175,10 +196,11 @@ export function SettingsView({
           >
             <option value="en-US">English (US)</option>
             <option value="en-GB">English (UK)</option>
+            <option value="en-IN">English (India)</option>
+            <option value="hi-IN">Hindi</option>
             <option value="es-ES">Spanish</option>
             <option value="fr-FR">French</option>
             <option value="de-DE">German</option>
-            <option value="hi-IN">Hindi</option>
             <option value="ja-JP">Japanese</option>
           </select>
         </div>
@@ -219,18 +241,18 @@ export function SettingsView({
         </div>
       </section>
 
-      {/* Local Storage & Data Governance */}
+      {/* Cloud Memory & Data Governance */}
       <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#111827]">
         <div>
           <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
-            Local Semantic Index & Data Controls
+            Private Cloud Semantic Memory & Data Controls
           </h3>
           <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
             Currently storing{" "}
             <span className="font-mono font-semibold text-slate-800 tabular-nums dark:text-slate-200">
               {items.length}
             </span>{" "}
-            indexed items in browser IndexedDB.
+            indexed items privately under your Google account so you can search them across devices.
           </p>
         </div>
 
@@ -244,32 +266,25 @@ export function SettingsView({
             Export Index JSON
           </button>
 
-          <button
-            type="button"
-            onClick={() => void handleReset()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            Restore 10 Sample Items
-          </button>
-
           {!confirmPurge ? (
             <button
               type="button"
               onClick={() => setConfirmPurge(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-red-300 px-3.5 py-2 text-xs font-medium text-red-600 hover:bg-red-50 dark:border-red-900/60 dark:text-red-400 dark:hover:bg-red-950/40"
+              disabled={items.length === 0}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-red-300 px-3.5 py-2 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-45 dark:border-red-900/60 dark:text-red-400 dark:hover:bg-red-950/40"
             >
               <Trash2 className="h-3.5 w-3.5" />
-              Purge Local Index
+              Purge Cloud Index
             </button>
           ) : (
             <div className="flex items-center gap-2">
               <button
                 type="button"
+                disabled={purging}
                 onClick={() => void handlePurge()}
-                className="rounded-lg bg-red-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-red-500"
+                className="rounded-lg bg-red-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-red-500 disabled:opacity-50"
               >
-                Confirm Purge
+                {purging ? "Purging..." : "Confirm Purge All Items"}
               </button>
               <button
                 type="button"

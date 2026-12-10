@@ -1,0 +1,280 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function parentUserExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId)) &&
+        get(/databases/$(database)/documents/users/$(userId)).data.ownerId == request.auth.uid;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.ownerId is string &&
+        data.ownerId == request.auth.uid &&
+        data.ownerId == userId &&
+        isValidId(data.ownerId) &&
+        data.displayName is string &&
+        data.displayName.size() >= 1 &&
+        data.displayName.size() <= 120 &&
+        data.email is string &&
+        data.email.size() >= 3 &&
+        data.email.size() <= 254 &&
+        data.onboardingCompleted is bool &&
+        data.theme in ['dark', 'light'] &&
+        data.voiceLanguage is string &&
+        data.voiceLanguage.size() >= 2 &&
+        data.voiceLanguage.size() <= 20 &&
+        data.defaultViewMode in ['grid', 'list'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidIndexedItem(data, userId) {
+      return data.ownerId is string &&
+        data.ownerId == request.auth.uid &&
+        data.ownerId == userId &&
+        isValidId(data.ownerId) &&
+        data.title is string &&
+        data.title.size() >= 1 &&
+        data.title.size() <= 160 &&
+        data.category in [
+          'Photo',
+          'Screenshot',
+          'Document / PDF',
+          'Notes / Whiteboard',
+          'ID / Receipt',
+          'Saved Link',
+          'Email Attachment',
+          'WhatsApp Media'
+        ] &&
+        data.extractedText is string &&
+        data.extractedText.size() <= 24000 &&
+        data.visualSummary is string &&
+        data.visualSummary.size() >= 1 &&
+        data.visualSummary.size() <= 3000 &&
+        (!('visualAttributes' in data) || (data.visualAttributes is string && data.visualAttributes.size() <= 1500)) &&
+        data.tags is list &&
+        data.tags.size() <= 12 &&
+        (data.tags.size() == 0 || data.tags[0] is string) &&
+        data.inferredDate is string &&
+        data.inferredDate.size() >= 4 &&
+        data.inferredDate.size() <= 32 &&
+        data.sourcePlatform in [
+          'Local Storage',
+          'Device Gallery',
+          'Gmail',
+          'Google Drive',
+          'WhatsApp',
+          'Web Links'
+        ] &&
+        data.fileName is string &&
+        data.fileName.size() >= 1 &&
+        data.fileName.size() <= 255 &&
+        data.filePath is string &&
+        data.filePath.size() >= 1 &&
+        data.filePath.size() <= 500 &&
+        data.mimeType is string &&
+        data.mimeType.size() >= 1 &&
+        data.mimeType.size() <= 120 &&
+        (!('fileSizeBytes' in data) || (data.fileSizeBytes is number && data.fileSizeBytes >= 0)) &&
+        (!('externalId' in data) || (data.externalId is string && data.externalId.size() <= 256)) &&
+        (!('externalUrl' in data) || (data.externalUrl is string && data.externalUrl.size() <= 2048)) &&
+        (!('thumbnailDataUrl' in data) || (data.thumbnailDataUrl is string && data.thumbnailDataUrl.size() <= 120000)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidConnector(data, userId) {
+      return data.ownerId is string &&
+        data.ownerId == request.auth.uid &&
+        data.ownerId == userId &&
+        isValidId(data.ownerId) &&
+        data.platform in [
+          'Local Storage',
+          'Device Gallery',
+          'Gmail',
+          'Google Drive',
+          'WhatsApp',
+          'Web Links'
+        ] &&
+        data.status in ['Connected', 'Permission Required', 'Syncing'] &&
+        (!('accountLabel' in data) || (data.accountLabel is string && data.accountLabel.size() <= 200)) &&
+        (!('lastSyncedAt' in data) || (data.lastSyncedAt is string && data.lastSyncedAt.size() <= 64)) &&
+        (!('selectedFolders' in data) || (
+          data.selectedFolders is list &&
+          data.selectedFolders.size() <= 25 &&
+          (data.selectedFolders.size() == 0 || data.selectedFolders[0] is string)
+        )) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidActivityEvent(data, userId) {
+      return data.ownerId is string &&
+        data.ownerId == request.auth.uid &&
+        data.ownerId == userId &&
+        isValidId(data.ownerId) &&
+        data.type in ['index', 'search', 'permission', 'sync', 'privacy'] &&
+        data.title is string &&
+        data.title.size() >= 1 &&
+        data.title.size() <= 200 &&
+        data.detail is string &&
+        data.detail.size() >= 1 &&
+        data.detail.size() <= 800 &&
+        (!('sourcePlatform' in data) || (data.sourcePlatform is string && data.sourcePlatform.size() <= 64)) &&
+        data.createdAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isVerifiedOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isVerifiedOwner(userId) &&
+        isValidId(userId) &&
+        incoming().keys().hasAll([
+          'ownerId', 'displayName', 'email', 'onboardingCompleted',
+          'theme', 'voiceLanguage', 'defaultViewMode', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'ownerId', 'displayName', 'email', 'onboardingCompleted',
+          'theme', 'voiceLanguage', 'defaultViewMode', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          incoming().diff(existing()).affectedKeys().hasOnly(['onboardingCompleted', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['theme', 'voiceLanguage', 'defaultViewMode', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'onboardingCompleted', 'theme', 'voiceLanguage', 'defaultViewMode', 'updatedAt'])
+        );
+
+      allow delete: if isVerifiedOwner(userId) && isValidId(userId);
+
+      match /items/{itemId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(itemId) && existing().ownerId == request.auth.uid;
+        allow list: if isVerifiedOwner(userId) && isValidId(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(itemId) &&
+          incoming().keys().hasAll([
+            'ownerId', 'title', 'category', 'extractedText', 'visualSummary',
+            'tags', 'inferredDate', 'sourcePlatform', 'fileName', 'filePath',
+            'mimeType', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'ownerId', 'title', 'category', 'extractedText', 'visualSummary',
+            'visualAttributes', 'tags', 'inferredDate', 'sourcePlatform',
+            'fileName', 'filePath', 'mimeType', 'fileSizeBytes',
+            'externalId', 'externalUrl', 'thumbnailDataUrl', 'createdAt', 'updatedAt'
+          ]) &&
+          isValidIndexedItem(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          parentUserExists(userId);
+
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(itemId) &&
+          isValidIndexedItem(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'category', 'extractedText', 'visualSummary',
+            'visualAttributes', 'tags', 'inferredDate', 'thumbnailDataUrl', 'updatedAt'
+          ]) &&
+          parentUserExists(userId);
+
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(itemId) && existing().ownerId == request.auth.uid;
+      }
+
+      match /connectors/{connectorId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(connectorId) && existing().ownerId == request.auth.uid;
+        allow list: if isVerifiedOwner(userId) && isValidId(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(connectorId) &&
+          incoming().keys().hasAll(['ownerId', 'platform', 'status', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly([
+            'ownerId', 'platform', 'status', 'accountLabel',
+            'lastSyncedAt', 'selectedFolders', 'createdAt', 'updatedAt'
+          ]) &&
+          isValidConnector(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          parentUserExists(userId);
+
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(connectorId) &&
+          isValidConnector(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().platform == existing().platform &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'lastSyncedAt', 'accountLabel', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['selectedFolders', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'lastSyncedAt', 'accountLabel', 'selectedFolders', 'updatedAt'])
+          ) &&
+          parentUserExists(userId);
+
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(connectorId) && existing().ownerId == request.auth.uid;
+      }
+
+      match /activity/{eventId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(eventId) && existing().ownerId == request.auth.uid;
+        allow list: if isVerifiedOwner(userId) && isValidId(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(eventId) &&
+          incoming().keys().hasAll(['ownerId', 'type', 'title', 'detail', 'createdAt']) &&
+          incoming().keys().hasOnly(['ownerId', 'type', 'title', 'detail', 'sourcePlatform', 'createdAt']) &&
+          isValidActivityEvent(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          parentUserExists(userId);
+
+        allow update: if false;
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(eventId) && existing().ownerId == request.auth.uid;
+      }
+    }
+  }
+}
