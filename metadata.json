@@ -1,0 +1,6 @@
+{
+  "name": "FindIt AI",
+  "description": "Intelligent personal information-retrieval and semantic memory platform powered by multimodal AI vision, OCR, and natural-language search.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

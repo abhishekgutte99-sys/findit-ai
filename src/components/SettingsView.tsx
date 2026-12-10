@@ -1,0 +1,287 @@
+import { useState } from "react";
+import {
+  Check,
+  Download,
+  LogOut,
+  Moon,
+  RotateCcw,
+  Sun,
+  Trash2,
+} from "lucide-react";
+import type {
+  IndexedItem,
+  UserSession,
+  WorkspaceSettings,
+} from "../types/findit";
+
+interface SettingsViewProps {
+  session: UserSession;
+  settings: WorkspaceSettings;
+  items: IndexedItem[];
+  onUpdateSettings: (next: Partial<WorkspaceSettings>) => void;
+  onResetDemo: () => Promise<void>;
+  onPurgeIndex: () => Promise<void>;
+  onSignOut: () => void;
+}
+
+export function SettingsView({
+  session,
+  settings,
+  items,
+  onUpdateSettings,
+  onResetDemo,
+  onPurgeIndex,
+  onSignOut,
+}: SettingsViewProps) {
+  const [confirmPurge, setConfirmPurge] = useState(false);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+
+  const handleExportIndex = () => {
+    const exportPayload = {
+      exportedAt: new Date().toISOString(),
+      workspaceOwner: session.email,
+      itemCount: items.length,
+      items: items.map(({ previewImageUrl: _img, ...rest }) => rest),
+    };
+    const blob = new Blob([JSON.stringify(exportPayload, null, 2)], {
+      type: "application/json",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `findit-ai-index-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    setStatusMessage("Exported semantic index metadata backup.");
+  };
+
+  const handleReset = async () => {
+    await onResetDemo();
+    setStatusMessage("Restored the 10 pre-populated sample items and default connectors.");
+  };
+
+  const handlePurge = async () => {
+    await onPurgeIndex();
+    setConfirmPurge(false);
+    setStatusMessage("All indexed items have been removed from local browser storage.");
+  };
+
+  return (
+    <div className="max-w-3xl space-y-8">
+      <div className="border-b border-slate-200 pb-6 dark:border-slate-800">
+        <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+          Workspace Settings
+        </h1>
+        <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+          Customize appearance, voice input language, local IndexedDB storage, and account session preferences.
+        </p>
+      </div>
+
+      {statusMessage && (
+        <div className="flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-xs font-medium text-emerald-700 dark:text-emerald-300">
+          <Check className="h-4 w-4 shrink-0" />
+          {statusMessage}
+        </div>
+      )}
+
+      {/* Account Section */}
+      <section className="rounded-xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#111827]">
+        <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+          <div className="flex items-center gap-3.5">
+            <div className="flex h-11 w-11 items-center justify-center rounded-full bg-indigo-600 font-display text-sm font-bold text-white">
+              {session.avatarInitials}
+            </div>
+            <div>
+              <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+                {session.name}
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {session.email} · Signed in via{" "}
+                {session.provider === "google"
+                  ? "Google OAuth"
+                  : session.provider === "demo"
+                    ? "Instant Demo Workspace"
+                    : "Email"}
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onSignOut}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3.5 py-2 text-xs font-medium text-slate-700 whitespace-nowrap hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            Sign Out
+          </button>
+        </div>
+      </section>
+
+      {/* Appearance & Search Preferences */}
+      <section className="divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white dark:divide-slate-800 dark:border-slate-800 dark:bg-[#111827]">
+        <div className="flex flex-col justify-between gap-4 p-6 sm:flex-row sm:items-center">
+          <div>
+            <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
+              Theme Appearance
+            </h3>
+            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+              Switch between obsidian dark mode and crisp light mode.
+            </p>
+          </div>
+          <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-900">
+            <button
+              type="button"
+              onClick={() => onUpdateSettings({ theme: "dark" })}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                settings.theme === "dark"
+                  ? "bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white"
+                  : "text-slate-600 dark:text-slate-400"
+              }`}
+            >
+              <Moon className="h-3.5 w-3.5" />
+              Dark
+            </button>
+            <button
+              type="button"
+              onClick={() => onUpdateSettings({ theme: "light" })}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                settings.theme === "light"
+                  ? "bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white"
+                  : "text-slate-600 dark:text-slate-400"
+              }`}
+            >
+              <Sun className="h-3.5 w-3.5" />
+              Light
+            </button>
+          </div>
+        </div>
+
+        <div className="flex flex-col justify-between gap-4 p-6 sm:flex-row sm:items-center">
+          <div>
+            <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
+              Voice Search Language
+            </h3>
+            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+              Language used by the Web Speech API microphone in the Search bar.
+            </p>
+          </div>
+          <select
+            value={settings.voiceLanguage}
+            onChange={(e) => onUpdateSettings({ voiceLanguage: e.target.value })}
+            aria-label="Voice search language"
+            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-800 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-[#0B0F17] dark:text-slate-200"
+          >
+            <option value="en-US">English (US)</option>
+            <option value="en-GB">English (UK)</option>
+            <option value="es-ES">Spanish</option>
+            <option value="fr-FR">French</option>
+            <option value="de-DE">German</option>
+            <option value="hi-IN">Hindi</option>
+            <option value="ja-JP">Japanese</option>
+          </select>
+        </div>
+
+        <div className="flex flex-col justify-between gap-4 p-6 sm:flex-row sm:items-center">
+          <div>
+            <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
+              Default Results Layout
+            </h3>
+            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+              Choose whether search results open in visual Grid cards or dense List rows.
+            </p>
+          </div>
+          <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-900">
+            <button
+              type="button"
+              onClick={() => onUpdateSettings({ defaultViewMode: "grid" })}
+              className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                settings.defaultViewMode === "grid"
+                  ? "bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white"
+                  : "text-slate-600 dark:text-slate-400"
+              }`}
+            >
+              Grid
+            </button>
+            <button
+              type="button"
+              onClick={() => onUpdateSettings({ defaultViewMode: "list" })}
+              className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                settings.defaultViewMode === "list"
+                  ? "bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white"
+                  : "text-slate-600 dark:text-slate-400"
+              }`}
+            >
+              List
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* Local Storage & Data Governance */}
+      <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#111827]">
+        <div>
+          <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
+            Local Semantic Index & Data Controls
+          </h3>
+          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+            Currently storing{" "}
+            <span className="font-mono font-semibold text-slate-800 tabular-nums dark:text-slate-200">
+              {items.length}
+            </span>{" "}
+            indexed items in browser IndexedDB.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3 pt-1">
+          <button
+            type="button"
+            onClick={handleExportIndex}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Export Index JSON
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleReset()}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            Restore 10 Sample Items
+          </button>
+
+          {!confirmPurge ? (
+            <button
+              type="button"
+              onClick={() => setConfirmPurge(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-red-300 px-3.5 py-2 text-xs font-medium text-red-600 hover:bg-red-50 dark:border-red-900/60 dark:text-red-400 dark:hover:bg-red-950/40"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Purge Local Index
+            </button>
+          ) : (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void handlePurge()}
+                className="rounded-lg bg-red-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-red-500"
+              >
+                Confirm Purge
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmPurge(false)}
+                className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-medium text-slate-600 dark:border-slate-700 dark:text-slate-300"
+              >
+                Cancel
+              </button>
+            </div>
+          )}
+        </div>
+      </section>
+    </div>
+  );
+}
