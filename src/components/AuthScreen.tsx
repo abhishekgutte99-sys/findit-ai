@@ -1,24 +1,31 @@
 import { useState } from "react";
 import {
+  AlertTriangle,
   Camera,
+  Check,
   Cloud,
+  Copy,
+  ExternalLink,
   HardDrive,
   Loader2,
   Lock,
   Mail,
   MessageCircle,
   Moon,
+  RefreshCw,
   Search,
   ShieldCheck,
   Sun,
   UserCheck,
 } from "lucide-react";
+import type { AuthErrorInfo } from "../lib/firebase";
+import { parseFirebaseAuthError } from "../lib/firebase";
 import { PWAInstallButton } from "./PWAInstallButton";
 
 interface AuthScreenProps {
   theme: "dark" | "light";
   signingIn: boolean;
-  authError: string | null;
+  authError: AuthErrorInfo | null;
   onToggleTheme: () => void;
   onGoogleSignIn: () => Promise<void>;
 }
@@ -30,19 +37,29 @@ export function AuthScreen({
   onToggleTheme,
   onGoogleSignIn,
 }: AuthScreenProps) {
-  const [localError, setLocalError] = useState<string | null>(null);
+  const [localError, setLocalError] = useState<AuthErrorInfo | null>(null);
+  const [copiedDomain, setCopiedDomain] = useState(false);
 
   const handleSignInClick = async () => {
     setLocalError(null);
     try {
       await onGoogleSignIn();
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Sign-in was cancelled or failed.";
-      setLocalError(msg);
+      setLocalError(parseFirebaseAuthError(err));
     }
   };
 
-  const displayError = localError || authError;
+  const activeError = localError || authError;
+
+  const handleCopyHostname = async (hostname: string) => {
+    try {
+      await navigator.clipboard.writeText(hostname);
+      setCopiedDomain(true);
+      setTimeout(() => setCopiedDomain(false), 2000);
+    } catch {
+      setCopiedDomain(false);
+    }
+  };
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-[#0B0F17] dark:text-slate-100">
@@ -207,10 +224,10 @@ export function AuthScreen({
           <div className="rounded-xl border border-slate-200 bg-white/95 p-7 backdrop-blur-md dark:border-slate-800 dark:bg-[#111827]/90 sm:p-8">
             <div className="space-y-2">
               <h2 className="font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-                Sign in to your private vault
+                Sign in with Google
               </h2>
               <p className="text-sm leading-relaxed text-slate-600 dark:text-slate-400">
-                Sign in with your Google account to create your personal cloud index and connect Gmail, Google Drive, Gallery, Local Storage, and WhatsApp exports.
+                Use your Google Account to open your private FindIt AI vault and connect Gmail, Google Drive, Gallery, Local Storage, and WhatsApp exports.
               </p>
             </div>
 
@@ -243,22 +260,97 @@ export function AuthScreen({
                   />
                 </svg>
               )}
-              <span>{signingIn ? "Signing in with Google..." : "Sign in with Google"}</span>
+              <span>{signingIn ? "Connecting to Google..." : "Continue with Google"}</span>
             </button>
 
-            {displayError && (
-              <div className="mt-4 rounded-lg border border-red-300 bg-red-50 p-3 text-xs leading-relaxed text-red-700 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-300">
-                {displayError}
+            {/* Domain Authorization Assistant when deployed to a new Vercel / custom domain */}
+            {activeError?.code === "unauthorized-domain" && activeError.hostname ? (
+              <div className="mt-5 space-y-3 rounded-xl border border-amber-300 bg-amber-50/90 p-4 text-xs text-amber-950 dark:border-amber-500/40 dark:bg-amber-950/35 dark:text-amber-100">
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                  <div>
+                    <p className="font-display font-semibold">
+                      One-time domain approval needed for this website URL
+                    </p>
+                    <p className="mt-1 leading-relaxed text-amber-900/90 dark:text-amber-200/90">
+                      Google Sign-In blocks new deployment domains until you approve them once in Firebase Authentication.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-300/80 bg-white px-3 py-2 dark:border-amber-500/30 dark:bg-[#0B0F17]">
+                  <code className="truncate font-mono text-xs text-slate-900 dark:text-amber-200">
+                    {activeError.hostname}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyHostname(activeError.hostname!)}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-md bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-500"
+                  >
+                    {copiedDomain ? (
+                      <>
+                        <Check className="h-3 w-3" />
+                        Copied
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3 w-3" />
+                        Copy Domain
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                <ol className="space-y-1.5 pl-1 leading-relaxed text-amber-900/90 dark:text-amber-200/90">
+                  <li>
+                    1. Open{" "}
+                    <strong>Firebase Console → Authentication → Settings → Authorized domains</strong>.
+                  </li>
+                  <li>
+                    2. Click <strong>Add domain</strong>, paste{" "}
+                    <code className="font-mono font-semibold">{activeError.hostname}</code>, and save.
+                  </li>
+                  <li>3. Return here and click Retry below.</li>
+                </ol>
+
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  {activeError.firebaseSettingsUrl && (
+                    <a
+                      href={activeError.firebaseSettingsUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-2 text-xs font-semibold text-white hover:bg-amber-500"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      Open Firebase Authorized Domains
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    disabled={signingIn}
+                    onClick={() => void handleSignInClick()}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400 bg-white px-3 py-2 text-xs font-semibold text-amber-950 hover:bg-amber-100 dark:border-amber-500/40 dark:bg-transparent dark:text-amber-100 dark:hover:bg-amber-500/10"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    Retry Sign-In
+                  </button>
+                </div>
               </div>
+            ) : (
+              activeError && (
+                <div className="mt-4 rounded-lg border border-red-300 bg-red-50 p-3 text-xs leading-relaxed text-red-700 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-300">
+                  {activeError.message}
+                </div>
+              )
             )}
 
             <div className="mt-6 space-y-3 border-t border-slate-200 pt-5 text-xs text-slate-600 dark:border-slate-800 dark:text-slate-400">
               <p className="font-semibold text-slate-900 dark:text-slate-200">
-                What happens after you sign in:
+                How your personal vault works:
               </p>
               <ol className="space-y-2 leading-relaxed">
                 <li>1. Choose which sources to sync (Gmail, Google Drive, Gallery, Local Folders, or WhatsApp exports).</li>
-                <li>2. Gemini Vision reads your real photos and documents—identifying outfits, people, places, receipts, and text.</li>
+                <li>2. Multimodal AI indexes your real photos and documents—identifying outfits, people, places, receipts, and text.</li>
                 <li>3. Return anytime from any device and ask naturally to locate the exact file or photo.</li>
               </ol>
             </div>

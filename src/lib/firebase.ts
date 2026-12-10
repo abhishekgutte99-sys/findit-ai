@@ -1,14 +1,19 @@
 import { initializeApp } from "firebase/app";
 import {
+  browserLocalPersistence,
   getAuth,
   GoogleAuthProvider,
   onAuthStateChanged,
+  setPersistence,
   signInWithPopup,
   signOut,
   type User,
 } from "firebase/auth";
 import { doc, getDocFromServer, getFirestore } from "firebase/firestore";
 import firebaseConfig from "../../firebase-applet-config.json";
+
+export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
+export const FIREBASE_AUTH_SETTINGS_URL = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/settings`;
 
 export const WORKSPACE_SCOPES = [
   "https://www.googleapis.com/auth/gmail.readonly",
@@ -18,6 +23,11 @@ export const WORKSPACE_SCOPES = [
 const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+
+// Ensure Google sign-in persists cleanly across tabs and reloads like a native Google web app
+void setPersistence(auth, browserLocalPersistence).catch(() => {
+  // Fallback to default browser persistence if restricted by third-party iframe policy
+});
 
 // Startup connection check (mandatory per Firebase integration guidelines)
 async function testConnection() {
@@ -34,6 +44,74 @@ void testConnection();
 // In-memory-only Google Workspace OAuth access token cache (never stored in localStorage/sessionStorage)
 let cachedWorkspaceToken: string | null = null;
 let isSigningIn = false;
+
+export interface AuthErrorInfo {
+  code:
+    | "unauthorized-domain"
+    | "popup-blocked"
+    | "popup-closed"
+    | "network"
+    | "unknown";
+  message: string;
+  hostname?: string;
+  firebaseSettingsUrl?: string;
+}
+
+export function parseFirebaseAuthError(error: unknown): AuthErrorInfo {
+  const errObj = error as { code?: string; message?: string } | null;
+  const code = errObj?.code || "";
+  const rawMessage = errObj?.message || (error instanceof Error ? error.message : String(error));
+  const hostname =
+    typeof window !== "undefined" ? window.location.hostname : "your-domain.vercel.app";
+
+  if (
+    code === "auth/unauthorized-domain" ||
+    rawMessage.includes("auth/unauthorized-domain")
+  ) {
+    return {
+      code: "unauthorized-domain",
+      hostname,
+      firebaseSettingsUrl: FIREBASE_AUTH_SETTINGS_URL,
+      message: `This domain (${hostname}) is not yet listed in Firebase Authentication's Authorized Domains for project ${FIREBASE_PROJECT_ID}. Add it once in Firebase Console to enable Google Sign-In on this site.`,
+    };
+  }
+
+  if (code === "auth/popup-blocked" || rawMessage.includes("auth/popup-blocked")) {
+    return {
+      code: "popup-blocked",
+      message:
+        "Your browser blocked the Google Sign-In popup. Allow popups for this site and click Sign in with Google again.",
+    };
+  }
+
+  if (
+    code === "auth/popup-closed-by-user" ||
+    code === "auth/cancelled-popup-request" ||
+    rawMessage.includes("popup-closed-by-user")
+  ) {
+    return {
+      code: "popup-closed",
+      message:
+        "The Google Sign-In window was closed before completing. Click Sign in with Google to try again.",
+    };
+  }
+
+  if (
+    code === "auth/network-request-failed" ||
+    rawMessage.includes("network-request-failed")
+  ) {
+    return {
+      code: "network",
+      message:
+        "Network connection interrupted while contacting Google Sign-In. Check your internet connection and retry.",
+    };
+  }
+
+  return {
+    code: "unknown",
+    message: rawMessage || "Could not complete Google Sign-In. Please try again.",
+  };
+}
 
 function buildGoogleProvider(forceConsent = false): GoogleAuthProvider {
   const provider = new GoogleAuthProvider();

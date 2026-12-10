@@ -27,9 +27,11 @@ import type {
 import {
   clearWorkspaceAccessToken,
   getWorkspaceAccessToken,
+  parseFirebaseAuthError,
   signInWithGoogleWorkspace,
   signOutFirebase,
   subscribeAuth,
+  type AuthErrorInfo,
 } from "./lib/firebase";
 import {
   addUserActivityEvent,
@@ -71,6 +73,7 @@ import { ItemPreviewDrawer } from "./components/ItemPreviewDrawer";
 import { IndexingProgressDrawer } from "./components/IndexingProgressDrawer";
 import { QuickAddModal } from "./components/QuickAddModal";
 import { OfflineIndicator, PWAInstallButton } from "./components/PWAInstallButton";
+import { GoogleAccountMenu } from "./components/GoogleAccountMenu";
 
 const DEFAULT_SETTINGS: WorkspaceSettings = {
   theme: "dark",
@@ -96,7 +99,7 @@ export default function App() {
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [hasGoogleToken, setHasGoogleToken] = useState(false);
   const [signingIn, setSigningIn] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(null);
+  const [authError, setAuthError] = useState<AuthErrorInfo | null>(null);
 
   const [settings, setSettings] = useState<WorkspaceSettings>(DEFAULT_SETTINGS);
   const [activeNav, setActiveNav] = useState<NavSection>("search");
@@ -188,11 +191,7 @@ export default function App() {
           }
         }
       } catch (err: unknown) {
-        const msg =
-          err instanceof Error
-            ? err.message
-            : "Could not load your FindIt AI cloud workspace.";
-        setAuthError(msg);
+        setAuthError(parseFirebaseAuthError(err));
       } finally {
         setLoadingItems(false);
         setAuthReady(true);
@@ -263,7 +262,7 @@ export default function App() {
     setSigningIn(true);
     setAuthError(null);
     try {
-      const { user, accessToken } = await signInWithGoogleWorkspace(true);
+      const { user, accessToken } = await signInWithGoogleWorkspace(false);
       const tokenPresent = Boolean(accessToken);
       setFirebaseUser(user);
       setHasGoogleToken(tokenPresent);
@@ -287,16 +286,13 @@ export default function App() {
         }
         await addUserActivityEvent(user.uid, {
           type: "permission",
-          title: "Signed in & authorized Google Workspace",
+          title: "Signed in with Google",
           detail: `Connected read-only Gmail and Google Drive scopes for ${user.email || "Google Account"}.`,
         });
       }
     } catch (err: unknown) {
-      const message =
-        err instanceof Error
-          ? err.message
-          : "Google sign-in could not be completed. Please try again.";
-      setAuthError(message);
+      const parsed = parseFirebaseAuthError(err);
+      setAuthError(parsed);
       throw err;
     } finally {
       setSigningIn(false);
@@ -1194,6 +1190,17 @@ export default function App() {
               <Plus className="h-3.5 w-3.5" />
               Add Files
             </button>
+
+            <GoogleAccountMenu
+              profile={profile}
+              hasGoogleToken={hasGoogleToken}
+              indexedCount={items.length}
+              onSwitchAccount={handleGoogleSignIn}
+              onReconnectGoogle={handleAuthorizeGoogleWorkspace}
+              onOpenSources={() => setActiveNav("sources")}
+              onOpenSettings={() => setActiveNav("settings")}
+              onSignOut={handleSignOut}
+            />
           </div>
         </header>
 
