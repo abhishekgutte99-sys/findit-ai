@@ -1,6 +1,13 @@
 import type { Request, Response } from "express";
 import { indexFileWithGemini } from "../server/gemini.ts";
 
+function parseJsonBody(body: unknown): Record<string, unknown> {
+  if (typeof body === "string") {
+    return JSON.parse(body) as Record<string, unknown>;
+  }
+  return (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
+}
+
 export default async function handler(req: Request, res: Response) {
   if (req.method !== "POST") {
     res.status(405).json({ error: "Method not allowed. Use POST." });
@@ -8,7 +15,8 @@ export default async function handler(req: Request, res: Response) {
   }
 
   try {
-    const result = await indexFileWithGemini(req.body);
+    const payload = parseJsonBody(req.body);
+    const result = await indexFileWithGemini(payload as never);
     res.status(200).json(result);
   } catch (error: unknown) {
     const message =
