@@ -1,15 +1,24 @@
 import { useState } from "react";
 import {
+  Camera,
   Check,
+  CheckCircle2,
+  Cloud,
   Download,
+  HardDrive,
   LogOut,
+  Mail,
+  MessageCircle,
   Moon,
+  ShieldCheck,
   Smartphone,
   Sun,
   Trash2,
 } from "lucide-react";
 import type {
+  DataSourceConnector,
   IndexedItem,
+  SourcePlatform,
   UserProfile,
   WorkspaceSettings,
 } from "../types/findit";
@@ -19,7 +28,11 @@ interface SettingsViewProps {
   profile: UserProfile;
   settings: WorkspaceSettings;
   items: IndexedItem[];
+  connectors: DataSourceConnector[];
+  hasGoogleToken: boolean;
   onUpdateSettings: (next: Partial<WorkspaceSettings>) => void;
+  onOpenDataAccess: () => void;
+  onToggleConnection: (platform: SourcePlatform, connect: boolean) => void;
   onPurgeIndex: () => Promise<void>;
   onSignOut: () => Promise<void>;
 }
@@ -28,7 +41,11 @@ export function SettingsView({
   profile,
   settings,
   items,
+  connectors,
+  hasGoogleToken,
   onUpdateSettings,
+  onOpenDataAccess,
+  onToggleConnection,
   onPurgeIndex,
   onSignOut,
 }: SettingsViewProps) {
@@ -70,14 +87,31 @@ export function SettingsView({
     }
   };
 
+  const getIcon = (platform: SourcePlatform) => {
+    switch (platform) {
+      case "Gmail":
+        return Mail;
+      case "Google Drive":
+        return Cloud;
+      case "Device Gallery":
+        return Camera;
+      case "Local Storage":
+        return HardDrive;
+      case "WhatsApp":
+        return MessageCircle;
+      default:
+        return ShieldCheck;
+    }
+  };
+
   return (
     <div className="max-w-3xl space-y-8">
       <div className="border-b border-slate-200 pb-6 dark:border-slate-800">
         <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-          Workspace Settings
+          Settings & Access to My Data
         </h1>
         <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-          Manage your Google account session, app installation, appearance, voice language, and private cloud index.
+          Approve or revoke data permissions across Gmail, Google Drive, Gallery, Local Storage, and WhatsApp, and configure your workspace preferences.
         </p>
       </div>
 
@@ -122,6 +156,93 @@ export function SettingsView({
             <LogOut className="h-3.5 w-3.5" />
             Sign Out
           </button>
+        </div>
+      </section>
+
+      {/* Access to My Data — Quick Permission Controls right inside Settings */}
+      <section className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-[#111827]">
+        <div className="flex flex-col justify-between gap-2 border-b border-slate-200 px-6 py-4 dark:border-slate-800 sm:flex-row sm:items-center">
+          <div>
+            <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
+              Access to My Data
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+              Control which accounts and device folders FindIt AI is allowed to read automatically.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenDataAccess}
+            className="text-xs font-semibold text-indigo-600 hover:underline dark:text-indigo-400 shrink-0 text-left"
+          >
+            Open Full Permissions Hub →
+          </button>
+        </div>
+
+        <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+          {connectors.map((connector) => {
+            const Icon = getIcon(connector.platform);
+            const isGoogle =
+              connector.platform === "Gmail" || connector.platform === "Google Drive";
+            const isApproved = isGoogle
+              ? hasGoogleToken && connector.status !== "Permission Required"
+              : connector.status === "Connected";
+
+            return (
+              <div
+                key={connector.id}
+                className="flex flex-col justify-between gap-3 px-6 py-4 sm:flex-row sm:items-center"
+              >
+                <div className="flex items-center gap-3">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                    <Icon className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <p className="text-xs font-semibold text-slate-900 dark:text-white">
+                      {connector.displayName}
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {isApproved
+                        ? "Approved — automatic read-only access active"
+                        : "Not approved yet"}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  {isApproved ? (
+                    <>
+                      <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-600 dark:text-emerald-400">
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        Approved
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => onToggleConnection(connector.platform, false)}
+                        className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                      >
+                        Revoke
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (isGoogle) {
+                          onToggleConnection(connector.platform, true);
+                        } else {
+                          onOpenDataAccess();
+                        }
+                      }}
+                      className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500"
+                    >
+                      Approve Access
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
         </div>
       </section>
 

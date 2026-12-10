@@ -12,8 +12,8 @@ import {
   MicOff,
   RotateCcw,
   Search,
+  ShieldCheck,
   Sparkles,
-  Upload,
   X,
 } from "lucide-react";
 import type {
@@ -28,10 +28,12 @@ import { ItemVisualPreview } from "./ItemVisualPreview";
 interface SearchWorkspaceViewProps {
   items: IndexedItem[];
   loadingItems: boolean;
+  hasGoogleToken: boolean;
   query: string;
   onQueryChange: (q: string) => void;
   searchResult: SemanticSearchResponse | null;
   searching: boolean;
+  searchStatusText: string | null;
   searchError: string | null;
   voiceLanguage: string;
   viewMode: "grid" | "list";
@@ -39,8 +41,8 @@ interface SearchWorkspaceViewProps {
   onRunSearch: (q: string) => Promise<void>;
   onClearSearch: () => void;
   onSelectItem: (item: IndexedItem) => void;
-  onOpenQuickAdd: () => void;
   onOpenSources: () => void;
+  onApproveGoogleAccess: () => Promise<void>;
 }
 
 const SOURCE_FILTERS: Array<"All" | SourcePlatform> = [
@@ -48,9 +50,8 @@ const SOURCE_FILTERS: Array<"All" | SourcePlatform> = [
   "Gmail",
   "Google Drive",
   "Device Gallery",
-  "WhatsApp",
   "Local Storage",
-  "Web Links",
+  "WhatsApp",
 ];
 
 const CATEGORY_FILTERS: Array<"All" | ItemCategory> = [
@@ -78,10 +79,12 @@ type DateRangeFilter = "all" | "30d" | "90d" | "year";
 export function SearchWorkspaceView({
   items,
   loadingItems,
+  hasGoogleToken,
   query,
   onQueryChange,
   searchResult,
   searching,
+  searchStatusText,
   searchError,
   voiceLanguage,
   viewMode,
@@ -89,8 +92,8 @@ export function SearchWorkspaceView({
   onRunSearch,
   onClearSearch,
   onSelectItem,
-  onOpenQuickAdd,
   onOpenSources,
+  onApproveGoogleAccess,
 }: SearchWorkspaceViewProps) {
   const [sourceFilter, setSourceFilter] = useState<"All" | SourcePlatform>("All");
   const [categoryFilter, setCategoryFilter] = useState<"All" | ItemCategory>("All");
@@ -234,7 +237,10 @@ export function SearchWorkspaceView({
             <span className="font-mono font-medium text-slate-900 tabular-nums dark:text-slate-200">
               {items.length}
             </span>{" "}
-            real indexed photos, documents, emails, and WhatsApp items saved in your private cloud vault.
+            indexed memories
+            {hasGoogleToken
+              ? " plus live read-only Gmail & Google Drive access."
+              : ". Approve Gmail & Drive access to search your inbox and Drive live."}
           </p>
         </div>
 
@@ -279,7 +285,7 @@ export function SearchWorkspaceView({
 
             <button
               type="submit"
-              disabled={searching || items.length === 0}
+              disabled={searching || (!hasGoogleToken && items.length === 0)}
               className="inline-flex items-center justify-center gap-2 rounded-lg bg-indigo-600 px-6 py-3.5 text-sm font-semibold text-white whitespace-nowrap shrink-0 transition-colors hover:bg-indigo-500 disabled:opacity-50"
             >
               {searching ? (
@@ -300,7 +306,7 @@ export function SearchWorkspaceView({
           </p>
         )}
 
-        {items.length > 0 && (
+        {(items.length > 0 || hasGoogleToken) && (
           <div className="mt-4 flex flex-wrap items-center gap-2">
             <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
               Try asking:
@@ -460,11 +466,14 @@ export function SearchWorkspaceView({
       )}
 
       {/* Results Header Summary */}
-      {items.length > 0 && (
+      {(items.length > 0 || searching || searchResult) && (
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
           <div>
             {searching ? (
-              <span>Searching visual attributes, scenes, and OCR across your vault...</span>
+              <span>
+                {searchStatusText ||
+                  "Searching live Gmail, Google Drive, and your private memory..."}
+              </span>
             ) : searchResult ? (
               <span>
                 Showing{" "}
@@ -524,29 +533,39 @@ export function SearchWorkspaceView({
       {/* Brand-New User Empty Vault State */}
       {!loadingItems && !searching && items.length === 0 && (
         <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-white/70 px-6 py-16 text-center dark:border-slate-800 dark:bg-[#111827]/70">
-          <HardDrive className="h-9 w-9 text-indigo-500" />
+          <ShieldCheck className="h-9 w-9 text-indigo-500" />
           <h3 className="mt-3 font-display text-lg font-bold text-slate-900 dark:text-white">
-            Your personal cloud vault is ready
+            {hasGoogleToken
+              ? "Your Gmail & Google Drive are live — ask anything above"
+              : "Approve access to your platforms to start automatic recall"}
           </h3>
           <p className="mt-1.5 max-w-lg text-sm leading-relaxed text-slate-600 dark:text-slate-400">
-            Connect your real Gmail & Google Drive, pick photos from your Gallery, import a WhatsApp chat export, or upload local folders. FindIt AI will read every photo and file so you can ask for anything naturally later.
+            {hasGoogleToken
+              ? "Type any question above (for example, a payment email in Gmail or a Drive document) and FindIt AI will search your live account automatically, or approve Photo Gallery, Local Storage, and WhatsApp access."
+              : "Approve read-only access to Gmail, Google Drive, Photo Gallery, Local Device Storage, or WhatsApp. FindIt AI reads and remembers your data automatically with zero manual uploading."}
           </p>
           <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+            {!hasGoogleToken && (
+              <button
+                type="button"
+                onClick={() => void onApproveGoogleAccess()}
+                className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-5 py-2.5 text-xs font-semibold text-white hover:bg-indigo-500"
+              >
+                <ShieldCheck className="h-4 w-4" />
+                Approve Gmail & Drive Access
+              </button>
+            )}
             <button
               type="button"
               onClick={onOpenSources}
-              className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-5 py-2.5 text-xs font-semibold text-white hover:bg-indigo-500"
+              className={`inline-flex items-center gap-2 rounded-lg px-5 py-2.5 text-xs font-semibold ${
+                hasGoogleToken
+                  ? "bg-indigo-600 text-white hover:bg-indigo-500"
+                  : "border border-slate-300 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+              }`}
             >
               <HardDrive className="h-4 w-4" />
-              Connect Storage Sources
-            </button>
-            <button
-              type="button"
-              onClick={onOpenQuickAdd}
-              className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-            >
-              <Upload className="h-4 w-4" />
-              Upload Photos or Files
+              Manage Access to My Data
             </button>
           </div>
         </div>

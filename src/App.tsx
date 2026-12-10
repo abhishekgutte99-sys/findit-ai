@@ -2,14 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { User } from "firebase/auth";
 import {
   Activity,
-  Database,
   FolderKanban,
   Loader2,
   Menu,
   Moon,
-  Plus,
   Search,
   Settings,
+  ShieldCheck,
   Sun,
   X,
 } from "lucide-react";
@@ -52,11 +51,12 @@ import {
   fetchRealDriveFolders,
   fetchRealDriveItems,
   fetchRealGmailItems,
+  searchRealDriveLive,
+  searchRealGmailLive,
   type SyncedRemoteFile,
 } from "./lib/workspaceSync";
 import { createCloudThumbnail, extractWhatsAppZip } from "./lib/whatsappImport";
 import {
-  apiFetchLink,
   apiIndexFile,
   apiSemanticSearch,
   inferMimeType,
@@ -71,7 +71,6 @@ import { ActivityLogView } from "./components/ActivityLogView";
 import { SettingsView } from "./components/SettingsView";
 import { ItemPreviewDrawer } from "./components/ItemPreviewDrawer";
 import { IndexingProgressDrawer } from "./components/IndexingProgressDrawer";
-import { QuickAddModal } from "./components/QuickAddModal";
 import { OfflineIndicator, PWAInstallButton } from "./components/PWAInstallButton";
 import { GoogleAccountMenu } from "./components/GoogleAccountMenu";
 
@@ -87,7 +86,7 @@ const NAV_ITEMS: Array<{
   icon: typeof Search;
 }> = [
   { id: "search", label: "Search", icon: Search },
-  { id: "sources", label: "Data Sources", icon: Database },
+  { id: "sources", label: "Access to My Data", icon: ShieldCheck },
   { id: "collections", label: "Collections", icon: FolderKanban },
   { id: "activity", label: "Activity & Privacy", icon: Activity },
   { id: "settings", label: "Settings", icon: Settings },
@@ -117,16 +116,18 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResult, setSearchResult] = useState<SemanticSearchResponse | null>(null);
   const [searching, setSearching] = useState(false);
+  const [searchStatusText, setSearchStatusText] = useState<string | null>(null);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
 
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
-  const [quickAddOpen, setQuickAddOpen] = useState(false);
 
   const itemsRef = useRef<IndexedItem[]>(items);
   itemsRef.current = items;
   const connectorsRef = useRef<DataSourceConnector[]>(connectors);
   connectorsRef.current = connectors;
+  const userRef = useRef<User | null>(firebaseUser);
+  userRef.current = firebaseUser;
 
   // Apply dark/light theme class
   useEffect(() => {
@@ -138,13 +139,334 @@ export default function App() {
     }
   }, [settings.theme]);
 
+  const recordActivity = useCallback(
+    async (entry: Omit<ActivityEvent, "id" | "timestamp">, explicitUid?: string) => {
+      const uid = explicitUid || userRef.current?.uid;
+      if (!uid) return;
+      try {
+        const saved = await addUserActivityEvent(uid, entry);
+        setActivity((prev) => [saved, ...prev].slice(0, 100));
+      } catch {
+        // Keep UI responsive even if audit log write fails transiently
+      }
+    },
+    []
+  );
+
+  const persistConnectorUpdate = useCallback(
+    async (
+      platform: SourcePlatform,
+      updater: (current: DataSourceConnector) => DataSourceConnector,
+      explicitUid?: string
+    ) => {
+      let updatedConnector: DataSourceConnector | null = null;
+      setConnectors((prev) =>
+        prev.map((c) => {
+          if (c.platform !== platform) return c;
+          updatedConnector = updater(c);
+          return updatedConnector;
+        })
+      );
+      const uid = explicitUid || userRef.current?.uid;
+      if (uid && updatedConnector) {
+        try {
+          await upsertUserConnector(uid, updatedConnector);
+        } catch {
+          // Non-fatal
+        }
+      }
+    },
+    []
+  );
+
+  const upsertJob = useCallback((job: IndexingJob) => {
+    setJobs((prev) => {
+      const idx = prev.findIndex((j) => j.id === job.id);
+      if (idx >= 0) {
+        const copy = [...prev];
+        copy[idx] = job;
+        return copy;
+      }
+      return [job, ...prev].slice(0, 30);
+    });
+  }, []);
+
+  const indexSinglePayload = useCallback(
+    async (
+      params: {
+        fileName: string;
+        filePath: string;
+        mimeType: string;
+        sourcePlatform: SourcePlatform;
+        base64Data?: string;
+        textContent?: string;
+        previewImageUrl?: string;
+        externalId?: string;
+        externalUrl?: string;
+        fileSizeBytes?: number;
+        fileModifiedDate?: string;
+      },
+      explicitUid?: string
+    ): Promise<IndexedItem | null> => {
+      const uid = explicitUid || userRef.current?.uid;
+      if (!uid) return null;
+
+      const jobId = `job_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const startedAt = new Date().toISOString();
+
+      upsertJob({
+        id: jobId,
+        fileName: params.fileName,
+        sourcePlatform: params.sourcePlatform,
+        stage: "Running OCR & vision",
+        progress: 38,
+        startedAt,
+      });
+
+      try {
+        const aiResult = await apiIndexFile({
+          fileName: params.fileName,
+          mimeType: params.mimeType,
+          base64Data: params.base64Data,
+          textContent: params.textContent,
+          url: params.externalUrl,
+          sourcePlatform: params.sourcePlatform,
+          fileModifiedDate: params.fileModifiedDate,
+        });
+
+        upsertJob({
+          id: jobId,
+          fileName: params.fileName,
+          sourcePlatform: params.sourcePlatform,
+          stage: "Saving to cloud memory",
+          progress: 78,
+          startedAt,
+        });
+
+        const thumbnailDataUrl = params.previewImageUrl
+          ? await createCloudThumbnail(params.previewImageUrl)
+          : undefined;
+
+        const docId = params.externalId
+          ? sanitizeId(params.externalId)
+          : sanitizeId(`item_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`);
+
+        const newItem: IndexedItem = {
+          id: docId,
+          ownerId: uid,
+          title: aiResult.title,
+          category: aiResult.category,
+          extractedText: aiResult.extractedText,
+          visualSummary: aiResult.visualSummary,
+          visualAttributes: aiResult.visualAttributes || "",
+          tags: aiResult.tags,
+          inferredDate: aiResult.inferredDate,
+          indexedAt: new Date().toISOString(),
+          sourcePlatform: params.sourcePlatform,
+          fileName: params.fileName,
+          filePath: params.filePath,
+          mimeType: params.mimeType,
+          fileSizeBytes: params.fileSizeBytes,
+          externalId: params.externalId,
+          externalUrl: params.externalUrl,
+          thumbnailDataUrl,
+          previewImageUrl: params.previewImageUrl || thumbnailDataUrl,
+        };
+
+        const savedItem = await saveUserIndexedItem(uid, newItem);
+
+        setItems((prev) => {
+          const withoutDup = prev.filter((i) => i.id !== savedItem.id);
+          return [savedItem, ...withoutDup];
+        });
+
+        upsertJob({
+          id: jobId,
+          fileName: params.fileName,
+          sourcePlatform: params.sourcePlatform,
+          stage: "Indexed",
+          progress: 100,
+          indexedItemId: savedItem.id,
+          startedAt,
+        });
+
+        await recordActivity(
+          {
+            type: "index",
+            title: `Indexed "${savedItem.title}"`,
+            detail: `${savedItem.category} from ${params.sourcePlatform} · ${savedItem.tags.slice(0, 4).join(", ")}`,
+            sourcePlatform: params.sourcePlatform,
+          },
+          uid
+        );
+
+        return savedItem;
+      } catch (err: unknown) {
+        upsertJob({
+          id: jobId,
+          fileName: params.fileName,
+          sourcePlatform: params.sourcePlatform,
+          stage: "Error",
+          progress: 100,
+          error: err instanceof Error ? err.message : "Failed to analyze file",
+          startedAt,
+        });
+        return null;
+      }
+    },
+    [recordActivity, upsertJob]
+  );
+
+  // Automatic background sync for Gmail & Google Drive right after login or approval
+  const syncGooglePlatformsInBackground = useCallback(
+    async (uid: string, token: string, existingItems: IndexedItem[]) => {
+      const existingIds = new Set(
+        existingItems
+          .map((item) => item.externalId)
+          .filter((id): id is string => Boolean(id))
+      );
+
+      // Mark both Gmail and Google Drive as Syncing
+      setConnectors((prev) =>
+        prev.map((c) =>
+          c.platform === "Gmail" || c.platform === "Google Drive"
+            ? { ...c, status: "Syncing" }
+            : c
+        )
+      );
+
+      // 1. Sync recent Gmail messages & attachments automatically
+      try {
+        const gmailFiles = await fetchRealGmailItems(token, existingIds, 18);
+        let gmailAdded = 0;
+        for (const remote of gmailFiles) {
+          existingIds.add(remote.externalId);
+          const saved = await indexSinglePayload(
+            {
+              fileName: remote.fileName,
+              filePath: remote.filePath,
+              mimeType: remote.mimeType,
+              sourcePlatform: "Gmail",
+              base64Data: remote.base64Data,
+              textContent: remote.textContent,
+              previewImageUrl: remote.previewImageUrl,
+              externalId: remote.externalId,
+              externalUrl: remote.externalUrl,
+              fileSizeBytes: remote.fileSizeBytes,
+              fileModifiedDate: remote.fileModifiedDate,
+            },
+            uid
+          );
+          if (saved) gmailAdded += 1;
+        }
+        await persistConnectorUpdate(
+          "Gmail",
+          (c) => ({
+            ...c,
+            status: "Connected",
+            lastSyncedAt: new Date().toISOString(),
+          }),
+          uid
+        );
+        if (gmailAdded > 0) {
+          await recordActivity(
+            {
+              type: "sync",
+              title: "Auto-synced Gmail on login",
+              detail: `Indexed ${gmailAdded} recent emails and attachments automatically.`,
+              sourcePlatform: "Gmail",
+            },
+            uid
+          );
+        }
+      } catch (err: unknown) {
+        if (err instanceof Error && err.message === "AUTH_EXPIRED") {
+          clearWorkspaceAccessToken();
+          setHasGoogleToken(false);
+          await persistConnectorUpdate(
+            "Gmail",
+            (c) => ({ ...c, status: "Permission Required" }),
+            uid
+          );
+          return;
+        }
+        await persistConnectorUpdate(
+          "Gmail",
+          (c) => ({ ...c, status: "Connected" }),
+          uid
+        );
+      }
+
+      // 2. Sync Google Drive folders & recent files automatically
+      try {
+        const folders = await fetchRealDriveFolders(token);
+        setConnectors((prev) =>
+          prev.map((c) =>
+            c.platform === "Google Drive"
+              ? { ...c, availableFolders: folders }
+              : c
+          )
+        );
+        const driveFiles = await fetchRealDriveItems(token, existingIds, [], 12);
+        let driveAdded = 0;
+        for (const remote of driveFiles) {
+          existingIds.add(remote.externalId);
+          const saved = await indexSinglePayload(
+            {
+              fileName: remote.fileName,
+              filePath: remote.filePath,
+              mimeType: remote.mimeType,
+              sourcePlatform: "Google Drive",
+              base64Data: remote.base64Data,
+              textContent: remote.textContent,
+              previewImageUrl: remote.previewImageUrl,
+              externalId: remote.externalId,
+              externalUrl: remote.externalUrl,
+              fileSizeBytes: remote.fileSizeBytes,
+              fileModifiedDate: remote.fileModifiedDate,
+            },
+            uid
+          );
+          if (saved) driveAdded += 1;
+        }
+        await persistConnectorUpdate(
+          "Google Drive",
+          (c) => ({
+            ...c,
+            status: "Connected",
+            lastSyncedAt: new Date().toISOString(),
+            availableFolders: folders.length > 0 ? folders : c.availableFolders,
+          }),
+          uid
+        );
+        if (driveAdded > 0) {
+          await recordActivity(
+            {
+              type: "sync",
+              title: "Auto-synced Google Drive on login",
+              detail: `Indexed ${driveAdded} recent Drive files and documents automatically.`,
+              sourcePlatform: "Google Drive",
+            },
+            uid
+          );
+        }
+      } catch {
+        await persistConnectorUpdate(
+          "Google Drive",
+          (c) => ({ ...c, status: "Connected" }),
+          uid
+        );
+      }
+    },
+    [indexSinglePayload, persistConnectorUpdate, recordActivity]
+  );
+
   // Hydrate all cloud Firestore data for an authenticated user
   const hydrateUserWorkspace = useCallback(
-    async (user: User, tokenPresent: boolean) => {
+    async (user: User, tokenPresent: boolean, autoSyncGoogle = false) => {
       setLoadingItems(true);
       setAuthError(null);
       try {
-        // 1. Ensure parent user profile exists first (required by firestore.rules parentUserExists)
         const userProfile = await ensureUserProfile(user);
         setProfile(userProfile);
         setSettings({
@@ -154,7 +476,6 @@ export default function App() {
         });
         setViewMode(userProfile.defaultViewMode);
 
-        // 2. Load items, connectors, and activity log in parallel
         const [loadedItems, loadedConnectors, loadedActivity] = await Promise.all([
           loadUserIndexedItems(user.uid),
           loadUserConnectors(user.uid, userProfile.email, tokenPresent),
@@ -172,23 +493,10 @@ export default function App() {
           setShowOnboardingBanner(false);
         }
 
-        // 3. If user has a live Google token, load their real Google Drive folders for selective sync
         const liveToken = getWorkspaceAccessToken();
-        if (tokenPresent && liveToken) {
-          try {
-            const driveFolders = await fetchRealDriveFolders(liveToken);
-            setConnectors((prev) =>
-              prev.map((c) =>
-                c.platform === "Google Drive"
-                  ? { ...c, status: "Connected", availableFolders: driveFolders }
-                  : c.platform === "Gmail"
-                    ? { ...c, status: "Connected" }
-                    : c
-              )
-            );
-          } catch {
-            // Non-fatal: user can still sync root Drive or reconnect
-          }
+        if (tokenPresent && liveToken && autoSyncGoogle) {
+          // Run Gmail & Drive auto-sync asynchronously so the UI stays responsive immediately
+          void syncGooglePlatformsInBackground(user.uid, liveToken, loadedItems);
         }
       } catch (err: unknown) {
         setAuthError(parseFirebaseAuthError(err));
@@ -197,7 +505,7 @@ export default function App() {
         setAuthReady(true);
       }
     },
-    []
+    [syncGooglePlatformsInBackground]
   );
 
   // Subscribe to Firebase Auth state changes
@@ -206,7 +514,7 @@ export default function App() {
       setFirebaseUser(user);
       setHasGoogleToken(tokenPresent);
       if (user) {
-        void hydrateUserWorkspace(user, tokenPresent);
+        void hydrateUserWorkspace(user, tokenPresent, false);
       } else {
         setProfile(null);
         setItems([]);
@@ -221,43 +529,6 @@ export default function App() {
     return unsub;
   }, [hydrateUserWorkspace]);
 
-  const recordActivity = useCallback(
-    async (entry: Omit<ActivityEvent, "id" | "timestamp">) => {
-      if (!firebaseUser) return;
-      try {
-        const saved = await addUserActivityEvent(firebaseUser.uid, entry);
-        setActivity((prev) => [saved, ...prev].slice(0, 100));
-      } catch {
-        // Keep UI responsive even if audit log write fails transiently
-      }
-    },
-    [firebaseUser]
-  );
-
-  const persistConnectorUpdate = useCallback(
-    async (
-      platform: SourcePlatform,
-      updater: (current: DataSourceConnector) => DataSourceConnector
-    ) => {
-      let updatedConnector: DataSourceConnector | null = null;
-      setConnectors((prev) =>
-        prev.map((c) => {
-          if (c.platform !== platform) return c;
-          updatedConnector = updater(c);
-          return updatedConnector;
-        })
-      );
-      if (firebaseUser && updatedConnector) {
-        try {
-          await upsertUserConnector(firebaseUser.uid, updatedConnector);
-        } catch {
-          // Non-fatal
-        }
-      }
-    },
-    [firebaseUser]
-  );
-
   const handleGoogleSignIn = useCallback(async () => {
     setSigningIn(true);
     setAuthError(null);
@@ -265,10 +536,12 @@ export default function App() {
       const { user, accessToken } = await signInWithGoogleWorkspace(false);
       const tokenPresent = Boolean(accessToken);
       setFirebaseUser(user);
+      userRef.current = user;
       setHasGoogleToken(tokenPresent);
-      await hydrateUserWorkspace(user, tokenPresent);
 
-      // Persist Gmail & Drive connected status when OAuth token was granted
+      // Hydrate profile & vault, AND auto-link + auto-sync Gmail & Google Drive immediately!
+      await hydrateUserWorkspace(user, tokenPresent, true);
+
       if (tokenPresent) {
         const currentConnectors = await loadUserConnectors(
           user.uid,
@@ -284,11 +557,14 @@ export default function App() {
             });
           }
         }
-        await addUserActivityEvent(user.uid, {
-          type: "permission",
-          title: "Signed in with Google",
-          detail: `Connected read-only Gmail and Google Drive scopes for ${user.email || "Google Account"}.`,
-        });
+        await recordActivity(
+          {
+            type: "permission",
+            title: "Auto-linked Gmail & Google Drive",
+            detail: `Signed in as ${user.email || "Google Account"} with automatic read-only Gmail & Drive access.`,
+          },
+          user.uid
+        );
       }
     } catch (err: unknown) {
       const parsed = parseFirebaseAuthError(err);
@@ -297,44 +573,50 @@ export default function App() {
     } finally {
       setSigningIn(false);
     }
-  }, [hydrateUserWorkspace]);
+  }, [hydrateUserWorkspace, recordActivity]);
 
   const handleAuthorizeGoogleWorkspace = useCallback(async () => {
     const { user, accessToken } = await signInWithGoogleWorkspace(true);
     if (!accessToken) {
       throw new Error(
-        "Google did not return a read-only access token. Please accept the Gmail & Drive permissions in the popup."
+        "Google did not return a read-only access token. Please approve Gmail & Drive permissions in the popup."
       );
     }
     setFirebaseUser(user);
+    userRef.current = user;
     setHasGoogleToken(true);
 
-    let driveFolders: Array<{ id: string; name: string }> = [];
-    try {
-      driveFolders = await fetchRealDriveFolders(accessToken);
-    } catch {
-      driveFolders = [];
-    }
+    await persistConnectorUpdate(
+      "Gmail",
+      (c) => ({
+        ...c,
+        status: "Connected",
+        accountLabel: user.email || c.accountLabel,
+      }),
+      user.uid
+    );
+    await persistConnectorUpdate(
+      "Google Drive",
+      (c) => ({
+        ...c,
+        status: "Connected",
+        accountLabel: user.email || c.accountLabel,
+      }),
+      user.uid
+    );
 
-    await persistConnectorUpdate("Gmail", (c) => ({
-      ...c,
-      status: "Connected",
-      accountLabel: user.email || c.accountLabel,
-    }));
-    await persistConnectorUpdate("Google Drive", (c) => ({
-      ...c,
-      status: "Connected",
-      accountLabel: user.email || c.accountLabel,
-      availableFolders: driveFolders.length > 0 ? driveFolders : c.availableFolders,
-    }));
+    await recordActivity(
+      {
+        type: "permission",
+        title: "Approved Gmail & Google Drive access",
+        detail: "Live read-only Google Workspace access enabled and syncing automatically.",
+        sourcePlatform: "Gmail",
+      },
+      user.uid
+    );
 
-    await recordActivity({
-      type: "permission",
-      title: "Authorized live Gmail & Google Drive access",
-      detail: `Read-only OAuth token refreshed in memory (${driveFolders.length} Drive folders discovered).`,
-      sourcePlatform: "Google Drive",
-    });
-  }, [persistConnectorUpdate, recordActivity]);
+    void syncGooglePlatformsInBackground(user.uid, accessToken, itemsRef.current);
+  }, [persistConnectorUpdate, recordActivity, syncGooglePlatformsInBackground]);
 
   const handleSignOut = useCallback(async () => {
     await signOutFirebase();
@@ -383,138 +665,7 @@ export default function App() {
     [firebaseUser]
   );
 
-  const upsertJob = useCallback((job: IndexingJob) => {
-    setJobs((prev) => {
-      const idx = prev.findIndex((j) => j.id === job.id);
-      if (idx >= 0) {
-        const copy = [...prev];
-        copy[idx] = job;
-        return copy;
-      }
-      return [job, ...prev].slice(0, 30);
-    });
-  }, []);
-
-  const indexSinglePayload = useCallback(
-    async (params: {
-      fileName: string;
-      filePath: string;
-      mimeType: string;
-      sourcePlatform: SourcePlatform;
-      base64Data?: string;
-      textContent?: string;
-      previewImageUrl?: string;
-      externalId?: string;
-      externalUrl?: string;
-      fileSizeBytes?: number;
-      fileModifiedDate?: string;
-    }): Promise<IndexedItem | null> => {
-      if (!firebaseUser) return null;
-
-      const jobId = `job_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-      const startedAt = new Date().toISOString();
-
-      upsertJob({
-        id: jobId,
-        fileName: params.fileName,
-        sourcePlatform: params.sourcePlatform,
-        stage: "Running OCR & vision",
-        progress: 38,
-        startedAt,
-      });
-
-      try {
-        const aiResult = await apiIndexFile({
-          fileName: params.fileName,
-          mimeType: params.mimeType,
-          base64Data: params.base64Data,
-          textContent: params.textContent,
-          url: params.externalUrl,
-          sourcePlatform: params.sourcePlatform,
-          fileModifiedDate: params.fileModifiedDate,
-        });
-
-        upsertJob({
-          id: jobId,
-          fileName: params.fileName,
-          sourcePlatform: params.sourcePlatform,
-          stage: "Saving to cloud memory",
-          progress: 78,
-          startedAt,
-        });
-
-        const thumbnailDataUrl = params.previewImageUrl
-          ? await createCloudThumbnail(params.previewImageUrl)
-          : undefined;
-
-        const docId = params.externalId
-          ? sanitizeId(params.externalId)
-          : sanitizeId(`item_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`);
-
-        const newItem: IndexedItem = {
-          id: docId,
-          ownerId: firebaseUser.uid,
-          title: aiResult.title,
-          category: aiResult.category,
-          extractedText: aiResult.extractedText,
-          visualSummary: aiResult.visualSummary,
-          visualAttributes: aiResult.visualAttributes || "",
-          tags: aiResult.tags,
-          inferredDate: aiResult.inferredDate,
-          indexedAt: new Date().toISOString(),
-          sourcePlatform: params.sourcePlatform,
-          fileName: params.fileName,
-          filePath: params.filePath,
-          mimeType: params.mimeType,
-          fileSizeBytes: params.fileSizeBytes,
-          externalId: params.externalId,
-          externalUrl: params.externalUrl,
-          thumbnailDataUrl,
-          previewImageUrl: params.previewImageUrl || thumbnailDataUrl,
-        };
-
-        const savedItem = await saveUserIndexedItem(firebaseUser.uid, newItem);
-
-        setItems((prev) => {
-          const withoutDup = prev.filter((i) => i.id !== savedItem.id);
-          return [savedItem, ...withoutDup];
-        });
-
-        upsertJob({
-          id: jobId,
-          fileName: params.fileName,
-          sourcePlatform: params.sourcePlatform,
-          stage: "Indexed",
-          progress: 100,
-          indexedItemId: savedItem.id,
-          startedAt,
-        });
-
-        await recordActivity({
-          type: "index",
-          title: `Indexed "${savedItem.title}"`,
-          detail: `${savedItem.category} from ${params.sourcePlatform} · ${savedItem.tags.slice(0, 4).join(", ")}`,
-          sourcePlatform: params.sourcePlatform,
-        });
-
-        return savedItem;
-      } catch (err: unknown) {
-        upsertJob({
-          id: jobId,
-          fileName: params.fileName,
-          sourcePlatform: params.sourcePlatform,
-          stage: "Error",
-          progress: 100,
-          error: err instanceof Error ? err.message : "Failed to analyze file",
-          startedAt,
-        });
-        return null;
-      }
-    },
-    [firebaseUser, recordActivity, upsertJob]
-  );
-
-  // Index real uploaded files from Device Gallery, Local Storage, WhatsApp media, or .eml
+  // Index files from an approved Device Gallery, Local Storage, or WhatsApp folder permission
   const handleIndexFiles = useCallback(
     async (files: File[], platform: SourcePlatform, folderPrefix?: string) => {
       if (!firebaseUser || files.length === 0) return;
@@ -555,7 +706,6 @@ export default function App() {
             textContent = await readFileAsText(file);
           }
 
-          // Remove the temporary reading placeholder job before indexSinglePayload creates its job
           setJobs((prev) => prev.filter((j) => j.id !== jobId));
 
           const relPath =
@@ -597,14 +747,13 @@ export default function App() {
     [firebaseUser, indexSinglePayload, persistConnectorUpdate, upsertJob]
   );
 
-  // Import real WhatsApp "Export Chat (Include Media)" .zip archive
   const handleImportWhatsAppZip = useCallback(
     async (zipFile: File) => {
       if (!firebaseUser) return;
       const extracted = await extractWhatsAppZip(zipFile, 25);
       if (extracted.length === 0) {
         throw new Error(
-          "No supported photos, PDFs, or _chat.txt messages were found inside that .zip archive."
+          "No supported photos, PDFs, or _chat.txt messages were found inside that WhatsApp archive."
         );
       }
 
@@ -649,68 +798,15 @@ export default function App() {
 
       await recordActivity({
         type: "sync",
-        title: `Imported WhatsApp archive "${zipFile.name}"`,
-        detail: `Extracted and indexed ${extracted.length} chat and media items into your private memory.`,
+        title: `Synced WhatsApp archive "${zipFile.name}"`,
+        detail: `Indexed ${extracted.length} chat and media items into your private memory.`,
         sourcePlatform: "WhatsApp",
       });
     },
     [firebaseUser, indexSinglePayload, persistConnectorUpdate, recordActivity]
   );
 
-  // Index a public web URL
-  const handleIndexUrl = useCallback(
-    async (url: string) => {
-      if (!firebaseUser) return;
-      const fetched = await apiFetchLink(url);
-      await indexSinglePayload({
-        fileName: `${fetched.title.slice(0, 60)}.url`,
-        filePath: fetched.url,
-        mimeType: "text/html",
-        sourcePlatform: "Web Links",
-        textContent: `Title: ${fetched.title}\nDescription: ${fetched.description}\n\n${fetched.textContent}`,
-        externalUrl: fetched.url,
-        fileSizeBytes: new Blob([fetched.textContent]).size,
-        fileModifiedDate: new Date().toISOString().slice(0, 10),
-      });
-
-      await persistConnectorUpdate("Web Links", (c) => ({
-        ...c,
-        status: "Connected",
-        lastSyncedAt: new Date().toISOString(),
-      }));
-    },
-    [firebaseUser, indexSinglePayload, persistConnectorUpdate]
-  );
-
-  // Index a pasted email or note snippet
-  const handleIndexTextSnippet = useCallback(
-    async (
-      title: string,
-      text: string,
-      platform: SourcePlatform,
-      mimeType = "text/plain"
-    ) => {
-      if (!firebaseUser) return;
-      await indexSinglePayload({
-        fileName: `${title.replace(/[^\w\s-]/g, "").slice(0, 50) || "snippet"}.txt`,
-        filePath: `${platform} / Pasted Note`,
-        mimeType,
-        sourcePlatform: platform,
-        textContent: `Subject: ${title}\n\n${text}`,
-        fileSizeBytes: new Blob([text]).size,
-        fileModifiedDate: new Date().toISOString().slice(0, 10),
-      });
-
-      await persistConnectorUpdate(platform, (c) => ({
-        ...c,
-        status: "Connected",
-        lastSyncedAt: new Date().toISOString(),
-      }));
-    },
-    [firebaseUser, indexSinglePayload, persistConnectorUpdate]
-  );
-
-  // Sync live Gmail or Google Drive via real Google APIs
+  // Manual or on-demand sync for Gmail or Google Drive
   const handleSyncSource = useCallback(
     async (platform: SourcePlatform) => {
       if (!firebaseUser) return;
@@ -730,7 +826,7 @@ export default function App() {
       }
       if (!token) {
         throw new Error(
-          `Please grant read-only ${platform} access in the Google popup to sync your real data.`
+          `Please approve read-only ${platform} access in the Google popup.`
         );
       }
 
@@ -747,7 +843,7 @@ export default function App() {
 
         let remoteFiles: SyncedRemoteFile[] = [];
         if (platform === "Gmail") {
-          remoteFiles = await fetchRealGmailItems(token, existingExternalIds, 12);
+          remoteFiles = await fetchRealGmailItems(token, existingExternalIds, 20);
         } else {
           const driveConnector = connectorsRef.current.find(
             (c) => c.platform === "Google Drive"
@@ -767,7 +863,7 @@ export default function App() {
             token,
             existingExternalIds,
             selectedFolders,
-            12
+            15
           );
         }
 
@@ -800,7 +896,7 @@ export default function App() {
           title: `Synced ${platform}`,
           detail:
             indexedCount > 0
-              ? `Analyzed and added ${indexedCount} new ${indexedCount === 1 ? "item" : "items"} from your live ${platform} account.`
+              ? `Indexed ${indexedCount} new ${indexedCount === 1 ? "item" : "items"} from your live ${platform} account.`
               : `Checked ${platform} — all recent items are already indexed.`,
           sourcePlatform: platform,
         });
@@ -813,7 +909,7 @@ export default function App() {
             status: "Permission Required",
           }));
           throw new Error(
-            `Your ${platform} session token expired. Click "Connect Google Access" to refresh read-only permissions.`
+            `Your ${platform} session expired. Click Approve Access to refresh read-only permissions.`
           );
         }
 
@@ -853,10 +949,10 @@ export default function App() {
 
       void recordActivity({
         type: "permission",
-        title: `${connect ? "Enabled" : "Revoked"} ${platform} access`,
+        title: `${connect ? "Approved" : "Revoked"} ${platform} access`,
         detail: connect
-          ? `Read-only indexing enabled for ${platform}.`
-          : `Live access paused for ${platform}. Existing indexed items remain until you delete them.`,
+          ? `Read-only access enabled for ${platform}.`
+          : `Access revoked for ${platform}. Existing indexed items remain until you remove them.`,
         sourcePlatform: platform,
       });
     },
@@ -873,6 +969,7 @@ export default function App() {
     [persistConnectorUpdate]
   );
 
+  // Live cross-platform search: queries live Gmail & Google Drive across ALL time + private Cloud Vault!
   const handleRunSearch = useCallback(
     async (q: string) => {
       const cleaned = q.trim();
@@ -880,13 +977,77 @@ export default function App() {
       setSearchQuery(cleaned);
       setSearching(true);
       setSearchError(null);
+      setSearchStatusText("Searching live Gmail, Google Drive & your private vault...");
+
       try {
-        const result = await apiSemanticSearch(cleaned, itemsRef.current);
+        let workingItems = [...itemsRef.current];
+        const liveToken = getWorkspaceAccessToken();
+
+        // 1. Live cross-history search across Gmail & Google Drive if connected!
+        if (liveToken && firebaseUser) {
+          const existingExternalIds = new Set(
+            workingItems
+              .map((item) => item.externalId)
+              .filter((id): id is string => Boolean(id))
+          );
+
+          const gmailEnabled =
+            connectorsRef.current.find((c) => c.platform === "Gmail")?.status !==
+            "Permission Required";
+          const driveEnabled =
+            connectorsRef.current.find((c) => c.platform === "Google Drive")
+              ?.status !== "Permission Required";
+
+          const [liveGmail, liveDrive] = await Promise.all([
+            gmailEnabled
+              ? searchRealGmailLive(liveToken, cleaned, existingExternalIds, 8).catch(
+                  () => []
+                )
+              : Promise.resolve([]),
+            driveEnabled
+              ? searchRealDriveLive(liveToken, cleaned, existingExternalIds, 5).catch(
+                  () => []
+                )
+              : Promise.resolve([]),
+          ]);
+
+          const newlyDiscovered = [...liveGmail, ...liveDrive];
+          if (newlyDiscovered.length > 0) {
+            setSearchStatusText(
+              `Found ${newlyDiscovered.length} live match${newlyDiscovered.length === 1 ? "" : "es"} in Gmail/Drive — indexing into your memory...`
+            );
+            for (const remote of newlyDiscovered) {
+              const saved = await indexSinglePayload({
+                fileName: remote.fileName,
+                filePath: remote.filePath,
+                mimeType: remote.mimeType,
+                sourcePlatform: remote.sourcePlatform,
+                base64Data: remote.base64Data,
+                textContent: remote.textContent,
+                previewImageUrl: remote.previewImageUrl,
+                externalId: remote.externalId,
+                externalUrl: remote.externalUrl,
+                fileSizeBytes: remote.fileSizeBytes,
+                fileModifiedDate: remote.fileModifiedDate,
+              });
+              if (saved) {
+                workingItems = [
+                  saved,
+                  ...workingItems.filter((i) => i.id !== saved.id),
+                ];
+              }
+            }
+          }
+        }
+
+        // 2. Semantic ranking & answer synthesis across combined vault + newly found live matches
+        setSearchStatusText("Ranking the best matches across your connected platforms...");
+        const result = await apiSemanticSearch(cleaned, workingItems);
         setSearchResult(result);
         await recordActivity({
           type: "search",
           title: `Searched: "${cleaned.slice(0, 70)}"`,
-          detail: `Returned ${result.matches.length} semantic ${result.matches.length === 1 ? "match" : "matches"} across ${itemsRef.current.length} indexed items.`,
+          detail: `Returned ${result.matches.length} ${result.matches.length === 1 ? "match" : "matches"} across ${workingItems.length} remembered items.`,
         });
       } catch (err: unknown) {
         setSearchError(
@@ -896,9 +1057,10 @@ export default function App() {
         );
       } finally {
         setSearching(false);
+        setSearchStatusText(null);
       }
     },
-    [recordActivity]
+    [firebaseUser, indexSinglePayload, recordActivity]
   );
 
   const handleDeleteItem = useCallback(
@@ -964,9 +1126,16 @@ export default function App() {
     [selectedItemId, searchResult]
   );
 
-  const connectedSourceCount = useMemo(
-    () => connectors.filter((c) => c.status === "Connected").length,
-    [connectors]
+  const approvedSourceCount = useMemo(
+    () =>
+      connectors.filter((c) => {
+        const isGoogle =
+          c.platform === "Gmail" || c.platform === "Google Drive";
+        return isGoogle
+          ? hasGoogleToken && c.status !== "Permission Required"
+          : c.status === "Connected";
+      }).length,
+    [connectors, hasGoogleToken]
   );
 
   if (!authReady) {
@@ -1037,7 +1206,7 @@ export default function App() {
                 </span>
                 {nav.id === "sources" && (
                   <span className="font-mono text-[11px] tabular-nums text-slate-400">
-                    {connectedSourceCount}/{connectors.length}
+                    {approvedSourceCount}/{connectors.length}
                   </span>
                 )}
               </button>
@@ -1138,7 +1307,7 @@ export default function App() {
 
       {/* Main Content Column */}
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Top Utility Header */}
+        {/* Top Utility Header — Clean Google-style bar (NO manual Add Files button!) */}
         <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-4 border-b border-slate-200 bg-white/90 px-4 backdrop-blur-md dark:border-slate-800/80 dark:bg-[#0B0F17]/90 sm:px-6 lg:px-8">
           <div className="flex items-center gap-3">
             <button
@@ -1157,7 +1326,7 @@ export default function App() {
                 ·
               </span>
               <span className="hidden font-mono tabular-nums sm:inline">
-                {items.length} indexed
+                {approvedSourceCount} approved · {items.length} indexed
               </span>
             </div>
           </div>
@@ -1182,15 +1351,6 @@ export default function App() {
               )}
             </button>
 
-            <button
-              type="button"
-              onClick={() => setQuickAddOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white whitespace-nowrap transition-colors hover:bg-indigo-500"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              Add Files
-            </button>
-
             <GoogleAccountMenu
               profile={profile}
               hasGoogleToken={hasGoogleToken}
@@ -1210,10 +1370,12 @@ export default function App() {
             <SearchWorkspaceView
               items={items}
               loadingItems={loadingItems}
+              hasGoogleToken={hasGoogleToken}
               query={searchQuery}
               onQueryChange={setSearchQuery}
               searchResult={searchResult}
               searching={searching}
+              searchStatusText={searchStatusText}
               searchError={searchError}
               voiceLanguage={settings.voiceLanguage}
               viewMode={viewMode}
@@ -1225,8 +1387,8 @@ export default function App() {
                 setSearchError(null);
               }}
               onSelectItem={(item) => setSelectedItemId(item.id)}
-              onOpenQuickAdd={() => setQuickAddOpen(true)}
               onOpenSources={() => setActiveNav("sources")}
+              onApproveGoogleAccess={handleAuthorizeGoogleWorkspace}
             />
           )}
 
@@ -1240,8 +1402,6 @@ export default function App() {
               onAuthorizeGoogleWorkspace={handleAuthorizeGoogleWorkspace}
               onIndexFiles={handleIndexFiles}
               onImportWhatsAppZip={handleImportWhatsAppZip}
-              onIndexUrl={handleIndexUrl}
-              onIndexTextSnippet={handleIndexTextSnippet}
               onSyncSource={handleSyncSource}
               onToggleConnection={handleToggleConnection}
               onUpdateDriveFolders={handleUpdateDriveFolders}
@@ -1267,7 +1427,11 @@ export default function App() {
               profile={profile}
               settings={settings}
               items={items}
+              connectors={connectors}
+              hasGoogleToken={hasGoogleToken}
               onUpdateSettings={handleUpdateSettings}
+              onOpenDataAccess={() => setActiveNav("sources")}
+              onToggleConnection={handleToggleConnection}
               onPurgeIndex={handlePurgeIndex}
               onSignOut={handleSignOut}
             />
@@ -1275,7 +1439,7 @@ export default function App() {
         </main>
       </div>
 
-      {/* Drawers & Modals */}
+      {/* Drawers */}
       <ItemPreviewDrawer
         item={selectedItem}
         matchInfo={selectedMatchInfo}
@@ -1292,14 +1456,6 @@ export default function App() {
             prev.filter((j) => j.stage !== "Indexed" && j.stage !== "Error")
           )
         }
-      />
-
-      <QuickAddModal
-        open={quickAddOpen}
-        onClose={() => setQuickAddOpen(false)}
-        onIndexFiles={handleIndexFiles}
-        onImportWhatsAppZip={handleImportWhatsAppZip}
-        onIndexUrl={handleIndexUrl}
       />
 
       <OfflineIndicator />

@@ -29,6 +29,24 @@ function decodeBase64UrlText(data: string): string {
   }
 }
 
+function stripHtmlToReadableText(html: string): string {
+  return html
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/(p|div|tr|li|h1|h2|h3|h4|h5|h6)>/gi, "\n")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/[ \t]+/g, " ")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
 function arrayBufferToBase64(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer);
   let binary = "";
@@ -48,15 +66,13 @@ interface GmailPart {
 
 function walkGmailParts(
   part: GmailPart,
-  textChunks: string[],
+  plainTextChunks: string[],
+  htmlTextChunks: string[],
   attachments: Array<{ filename: string; mimeType: string; attachmentId: string; size: number }>
 ) {
   if (part.filename && part.body?.attachmentId && part.mimeType) {
     const lowerMime = part.mimeType.toLowerCase();
-    if (
-      lowerMime.startsWith("image/") ||
-      lowerMime === "application/pdf"
-    ) {
+    if (lowerMime.startsWith("image/") || lowerMime === "application/pdf") {
       attachments.push({
         filename: part.filename,
         mimeType: lowerMime,
@@ -65,23 +81,88 @@ function walkGmailParts(
       });
     }
   } else if (part.mimeType === "text/plain" && part.body?.data) {
-    const decoded = decodeBase64UrlText(part.body.data);
-    if (decoded.trim()) textChunks.push(decoded.trim());
+    const decoded = decodeBase64UrlText(part.body.data).trim();
+    if (decoded) plainTextChunks.push(decoded);
+  } else if (part.mimeType === "text/html" && part.body?.data) {
+    const decoded = stripHtmlToReadableText(decodeBase64UrlText(part.body.data));
+    if (decoded) htmlTextChunks.push(decoded);
   }
 
   if (Array.isArray(part.parts)) {
     for (const child of part.parts) {
-      walkGmailParts(child, textChunks, attachments);
+      walkGmailParts(child, plainTextChunks, htmlTextChunks, attachments);
     }
   }
 }
 
-export async function fetchRealGmailItems(
+const QUERY_STOP_WORDS = new Set([
+  "find",
+  "show",
+  "search",
+  "where",
+  "what",
+  "when",
+  "which",
+  "about",
+  "from",
+  "with",
+  "that",
+  "this",
+  "have",
+  "been",
+  "were",
+  "gmail",
+  "email",
+  "mail",
+  "drive",
+  "google",
+  "photo",
+  "photos",
+  "picture",
+  "file",
+  "files",
+  "document",
+  "applying",
+  "please",
+  "give",
+  "tell",
+  "look",
+  "into",
+  "mine",
+  "your",
+]);
+
+function extractLiveSearchTokens(naturalQuery: string): string[] {
+  const cleaned = naturalQuery
+    .replace(/['"`?.,!()]/g, " ")
+    .split(/\s+/)
+    .map((w) => w.trim())
+    .filter((w) => w.length >= 2 && !QUERY_STOP_WORDS.has(w.toLowerCase()));
+
+  const unique: string[] = [];
+  for (const token of cleaned) {
+    const lower = token.toLowerCase();
+    if (!unique.some((u) => u.toLowerCase() === lower)) {
+      unique.push(token);
+    }
+    // Also add un-comma'd numeric variant e.g. 20,000 -> 20000
+    if (/^\d{1,3}(,\d{3})+$/.test(token)) {
+      const noComma = token.replace(/,/g, "");
+      if (!unique.includes(noComma)) unique.push(noComma);
+    }
+  }
+  return unique.slice(0, 6);
+}
+
+async function fetchGmailMessagesByQuery(
   accessToken: string,
+  gmailQuery: string,
   existingExternalIds: Set<string>,
-  maxMessages = 15
+  maxMessages = 20
 ): Promise<SyncedRemoteFile[]> {
-  const listUrl = `https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=${maxMessages}&q=-in:spam+-in:trash`;
+  const listUrl = `https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=${maxMessages}&q=${encodeURIComponent(
+    gmailQuery
+  )}`;
   const listRes = await fetch(listUrl, {
     headers: { Authorization: `Bearer ${accessToken}` },
   });
@@ -128,7 +209,8 @@ export async function fetchRealGmailItems(
       ? new Date(Number(full.internalDate)).toISOString().slice(0, 10)
       : new Date().toISOString().slice(0, 10);
 
-    const textChunks: string[] = [];
+    const plainTextChunks: string[] = [];
+    const htmlTextChunks: string[] = [];
     const attachments: Array<{
       filename: string;
       mimeType: string;
@@ -137,12 +219,12 @@ export async function fetchRealGmailItems(
     }> = [];
 
     if (full.payload) {
-      walkGmailParts(full.payload, textChunks, attachments);
+      walkGmailParts(full.payload, plainTextChunks, htmlTextChunks, attachments);
     }
 
-    const gmailUrl = `https://mail.google.com/mail/u/0/#inbox/${full.id}`;
+    const gmailUrl = `https://mail.google.com/mail/u/0/#all/${full.id}`;
 
-    // Index real image / PDF attachments first (up to 2 per email, <= 6MB each)
+    // Index real image / PDF attachments (up to 2 per email, <= 6MB each)
     for (const att of attachments.slice(0, 2)) {
       const attExternalId = `gmail_att_${full.id}_${att.attachmentId.slice(0, 24)}`;
       if (existingExternalIds.has(attExternalId) || att.size > 6_000_000) continue;
@@ -172,13 +254,18 @@ export async function fetchRealGmailItems(
       });
     }
 
-    // Index the email body itself if not already indexed
+    // Index the email body (using plain text OR stripped HTML body so payment receipts are fully read!)
     if (!existingExternalIds.has(msgExternalId)) {
-      const bodyText = (textChunks.join("\n\n") || full.snippet || "").slice(0, 12000);
+      const preferredBody =
+        plainTextChunks.join("\n\n") ||
+        htmlTextChunks.join("\n\n") ||
+        full.snippet ||
+        "";
+      const bodyText = preferredBody.slice(0, 14000);
       results.push({
         externalId: msgExternalId,
         fileName: `${subject.slice(0, 90)}.eml`,
-        filePath: `Gmail / Inbox / ${from.slice(0, 60)}`,
+        filePath: `Gmail / ${from.slice(0, 70)}`,
         mimeType: "message/rfc822",
         sourcePlatform: "Gmail",
         textContent: [
@@ -198,6 +285,43 @@ export async function fetchRealGmailItems(
   }
 
   return results;
+}
+
+export async function fetchRealGmailItems(
+  accessToken: string,
+  existingExternalIds: Set<string>,
+  maxMessages = 20
+): Promise<SyncedRemoteFile[]> {
+  return fetchGmailMessagesByQuery(
+    accessToken,
+    "-in:spam -in:trash",
+    existingExternalIds,
+    maxMessages
+  );
+}
+
+/**
+ * Searches the user's ENTIRE Gmail history in real time using keywords extracted
+ * from their natural language prompt (so older emails like receipts or seat payments are always found).
+ */
+export async function searchRealGmailLive(
+  accessToken: string,
+  naturalQuery: string,
+  existingExternalIds: Set<string>,
+  maxMessages = 8
+): Promise<SyncedRemoteFile[]> {
+  const tokens = extractLiveSearchTokens(naturalQuery);
+  if (tokens.length === 0) return [];
+
+  // First try focused OR query across all non-spam/non-trash mail (including archived & promotions)
+  const orClause = tokens.map((t) => `"${t.replace(/"/g, "")}"`).join(" OR ");
+  const gmailQuery = `(${orClause}) -in:spam -in:trash`;
+  return fetchGmailMessagesByQuery(
+    accessToken,
+    gmailQuery,
+    existingExternalIds,
+    maxMessages
+  );
 }
 
 export async function fetchRealDriveFolders(
@@ -222,29 +346,12 @@ export async function fetchRealDriveFolders(
   return data.files || [];
 }
 
-export async function fetchRealDriveItems(
+async function fetchDriveFilesByQuery(
   accessToken: string,
+  queryStr: string,
   existingExternalIds: Set<string>,
-  selectedFolderIds: string[] = [],
   maxFiles = 15
 ): Promise<SyncedRemoteFile[]> {
-  const mimeClauses = [
-    "mimeType contains 'image/'",
-    "mimeType = 'application/pdf'",
-    "mimeType = 'application/vnd.google-apps.document'",
-    "mimeType = 'text/plain'",
-    "mimeType = 'text/markdown'",
-  ].join(" or ");
-
-  let queryStr = `(${mimeClauses}) and trashed = false`;
-  if (selectedFolderIds.length > 0) {
-    const folderFilter = selectedFolderIds
-      .slice(0, 10)
-      .map((fid) => `'${fid.replace(/[^a-zA-Z0-9_-]/g, "")}' in parents`)
-      .join(" or ");
-    queryStr = `(${folderFilter}) and ${queryStr}`;
-  }
-
   const url = `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(
     queryStr
   )}&fields=files(id,name,mimeType,size,modifiedTime,webViewLink)&pageSize=${maxFiles}&orderBy=modifiedTime desc`;
@@ -348,9 +455,76 @@ export async function fetchRealDriveItems(
         });
       }
     } catch {
-      // Skip individual unreadable Drive items without failing the entire sync
+      // Skip individual unreadable Drive items
     }
   }
 
   return results;
+}
+
+export async function fetchRealDriveItems(
+  accessToken: string,
+  existingExternalIds: Set<string>,
+  selectedFolderIds: string[] = [],
+  maxFiles = 15
+): Promise<SyncedRemoteFile[]> {
+  const mimeClauses = [
+    "mimeType contains 'image/'",
+    "mimeType = 'application/pdf'",
+    "mimeType = 'application/vnd.google-apps.document'",
+    "mimeType = 'text/plain'",
+    "mimeType = 'text/markdown'",
+  ].join(" or ");
+
+  let queryStr = `(${mimeClauses}) and trashed = false`;
+  if (selectedFolderIds.length > 0) {
+    const folderFilter = selectedFolderIds
+      .slice(0, 10)
+      .map((fid) => `'${fid.replace(/[^a-zA-Z0-9_-]/g, "")}' in parents`)
+      .join(" or ");
+    queryStr = `(${folderFilter}) and ${queryStr}`;
+  }
+
+  return fetchDriveFilesByQuery(
+    accessToken,
+    queryStr,
+    existingExternalIds,
+    maxFiles
+  );
+}
+
+/**
+ * Searches the user's ENTIRE Google Drive in real time using fullText/name matching.
+ */
+export async function searchRealDriveLive(
+  accessToken: string,
+  naturalQuery: string,
+  existingExternalIds: Set<string>,
+  maxFiles = 6
+): Promise<SyncedRemoteFile[]> {
+  const tokens = extractLiveSearchTokens(naturalQuery).slice(0, 4);
+  if (tokens.length === 0) return [];
+
+  const mimeClauses = [
+    "mimeType contains 'image/'",
+    "mimeType = 'application/pdf'",
+    "mimeType = 'application/vnd.google-apps.document'",
+    "mimeType = 'text/plain'",
+    "mimeType = 'text/markdown'",
+  ].join(" or ");
+
+  const textClauses = tokens
+    .map((t) => {
+      const safe = t.replace(/['\\]/g, "");
+      return `fullText contains '${safe}' or name contains '${safe}'`;
+    })
+    .join(" or ");
+
+  const queryStr = `(${mimeClauses}) and (${textClauses}) and trashed = false`;
+  return fetchDriveFilesByQuery(
+    accessToken,
+    queryStr,
+    existingExternalIds,
+    maxFiles
+  );
 }
